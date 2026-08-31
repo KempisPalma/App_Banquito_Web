@@ -143,35 +143,9 @@ const Loans: React.FC = () => {
             return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
         };
 
-        // Calculate dynamic due date based on last principal payment
-        // We use local date parts to avoid UTC timezone shifts
-        let currentDueDateStr = toInputDate(loan.endDate);
-
-        const principalPayments = loan.payments
-            .filter(p => p.paymentType === 'principal')
-            .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-
-        if (principalPayments.length > 0) {
-            // Parse the payment date string safely
-            const lastPaymentDateStr = principalPayments[0].date;
-
-            // Create a Local Date object to avoid UTC shift
-            let lastPaymentDate: Date;
-            if (lastPaymentDateStr.includes('T')) {
-                lastPaymentDate = new Date(lastPaymentDateStr);
-            } else {
-                // If simple YYYY-MM-DD, manually construct local midnight
-                const [y, m, d] = lastPaymentDateStr.split('-').map(Number);
-                lastPaymentDate = new Date(y, m - 1, d);
-            }
-
-            // Create new date for calculation
-            const nextDue = new Date(lastPaymentDate);
-            nextDue.setMonth(nextDue.getMonth() + 1);
-
-            // Format back to YYYY-MM-DD using Local getters
-            currentDueDateStr = `${nextDue.getFullYear()}-${String(nextDue.getMonth() + 1).padStart(2, '0')}-${String(nextDue.getDate()).padStart(2, '0')}`;
-        }
+        // La fecha de vencimiento siempre es la original del préstamo.
+        // No se modifica aunque haya abonos al capital.
+        const currentDueDateStr = toInputDate(loan.endDate);
 
         setFormData({
             borrowerType: loan.borrowerType,
@@ -291,12 +265,28 @@ const Loans: React.FC = () => {
 
 
 
-    // Calculate compound interest for overdue loans
+    // Calculate interest for loans.
+    // REGLA: La fecha de vencimiento (endDate) SIEMPRE se mantiene fija, sin importar
+    // si hay abonos al capital antes o después de esa fecha.
+    // El interés base se calcula sobre el CAPITAL PENDIENTE (no el monto original),
+    // para que si se abona capital antes del vencimiento, el interés del periodo
+    // se calcule sobre lo que realmente queda por pagar.
     const calculateTotalDue = (loan: typeof loans[0]) => {
         const totalPaid = loan.payments.reduce((acc, curr) => acc + curr.amount, 0);
         const now = new Date();
-        const endDate = new Date(loan.endDate);
-        // Base interest (always on original amount)
+        // Parse date carefully to local time to avoid UTC shifting, and set to end of day (23:59:59)
+        const [year, month, day] = loan.endDate.split('T')[0].split('-');
+        const endDate = new Date(Number(year), Number(month) - 1, Number(day), 23, 59, 59, 999);
+        // Calcular capital pendiente al momento del vencimiento (o actual si no ha vencido)
+        // Se toman TODOS los abonos de capital registrados hasta hoy para el cálculo del interés base
+        const principalPaidSoFar = loan.payments
+            .filter(p => p.paymentType === 'principal')
+            .reduce((acc, p) => acc + p.amount, 0);
+        const remainingPrincipal = Math.max(0, loan.amount - principalPaidSoFar);
+
+        // Interés base: SIEMPRE sobre el monto ORIGINAL prestado (no el pendiente).
+        // Este interés se fija al momento del préstamo y no cambia.
+        // Los abonos de capital reducen la mora, no el interés base.
         const baseInterest = loan.amount * (loan.interestRate / 100);
 
         if (now <= endDate) {
@@ -313,43 +303,34 @@ const Loans: React.FC = () => {
             };
         }
 
-        // Calculate overdue interest step-by-step
+        // El préstamo está vencido: calcular intereses de mora mes a mes
+        // basándose en el capital pendiente en cada corte mensual.
+        // La fecha base SIEMPRE es el endDate original (nunca se mueve por abonos).
         let overdueInterest = 0;
         let breakdown = [];
         let currentDate = new Date(endDate);
 
-        // Start checking strictly from the due date
-        // If we are past the due date (now > endDate), the first period has started.
-        // We iterate while the 'milestone' date is earlier than 'now'.
-        // This effectively charges for every 'month started' after the due date.
-
         while (currentDate < now) {
-            // Find payments made BEFORE OR ON this cutoff date
-            // Note: If payment is made on the exact cutoff date, it reduces the principal for that period's calculation?
-            // Usually, penalty is calculated on the OUTSTANDING balance at that moment.
-            // If I pay on the day of renewal, typically that reduces the balance for the NEXT period.
-            // But for the period just starting?
-            // Let's stick to the user's logic: "con el capital que aun se debe".
-
+            // Capital pagado HASTA esta fecha de corte
             const paymentsUntilCutoff = loan.payments.filter(p =>
                 p.paymentType === 'principal' && new Date(p.date) <= currentDate
             );
             const principalPaidAtCutoff = paymentsUntilCutoff.reduce((acc, p) => acc + p.amount, 0);
             const remainingPrincipalAtCutoff = Math.max(0, loan.amount - principalPaidAtCutoff);
 
-            // If principal is fully paid, no more interest generated
+            // Si el capital ya está totalmente pagado, no genera más mora
             if (remainingPrincipalAtCutoff <= 0.01) break;
 
             const monthInterest = remainingPrincipalAtCutoff * (loan.interestRate / 100);
             overdueInterest += monthInterest;
 
             breakdown.push({
-                date: new Date(currentDate), // Clone date
+                date: new Date(currentDate),
                 principal: remainingPrincipalAtCutoff,
                 interest: monthInterest
             });
 
-            // Move to next month
+            // Avanzar al siguiente mes (siempre desde el endDate original)
             currentDate.setMonth(currentDate.getMonth() + 1);
         }
 
@@ -490,28 +471,16 @@ const Loans: React.FC = () => {
                         const member = loan.borrowerType === 'member' ? members.find(m => m.id === loan.memberId) : null;
                         const borrowerName = loan.borrowerType === 'member' ? (member?.name || 'Socio Desconocido') : loan.clientName;
 
-                        // Calculate Dynamic Due Date
-                        const getNextDueDate = () => {
-                            const principalPayments = loan.payments
-                                .filter(p => p.paymentType === 'principal')
-                                .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-
-                            // If there are capital payments, take the last one and add 1 month
-                            if (principalPayments.length > 0) {
-                                const lastPaymentDate = new Date(principalPayments[0].date);
-                                // Add 1 month safely
-                                const nextDue = new Date(lastPaymentDate);
-                                nextDue.setMonth(nextDue.getMonth() + 1);
-                                return nextDue;
-                            }
-
-                            // Default to original end date if no capital payments
-                            return new Date(loan.endDate);
-                        };
-
-                        const nextDueDate = getNextDueDate();
-                        const isOverdue = new Date() > nextDueDate && loan.status !== 'paid';
+                        const originalDueDate = new Date(loan.endDate);
+                        const isOverdue = new Date() > originalDueDate && loan.status !== 'paid';
                         const calculations = calculateTotalDue(loan);
+                        
+                        // La próxima fecha de corte avanza 1 mes por cada mes de mora generado
+                        const nextDueDate = new Date(loan.endDate);
+                        if (calculations.monthsOverdue > 0) {
+                            nextDueDate.setMonth(nextDueDate.getMonth() + calculations.monthsOverdue);
+                        }
+                        
                         const progress = Math.min((calculations.totalPaid / calculations.totalDue) * 100, 100);
 
 
@@ -817,6 +786,7 @@ const Loans: React.FC = () => {
                     setEditingPaymentType(null);
                 }}
                 title={isEditingPayment ? `Editar Abono (${editingPaymentType === 'principal' ? 'Capital' : 'Interés'})` : "Registrar Abono"}
+                zIndex="z-[60]"
             >
                 <form onSubmit={handlePaymentSubmit} className="space-y-5">
                     <div>
@@ -829,78 +799,74 @@ const Loans: React.FC = () => {
                         />
                     </div>
 
-                    <div className={isEditingPayment ? "" : "grid grid-cols-2 gap-4"}>
-                        {(!isEditingPayment || editingPaymentType === 'principal') && (
-                            <div>
-                                <div className="flex justify-between mb-1.5 items-center">
-                                    <label className="block text-sm font-medium text-slate-700">Capital ($)</label>
-                                    {selectedLoanId && (() => {
-                                        const loan = loans.find(l => l.id === selectedLoanId);
-                                        if (!loan) return null;
-                                        const paidPrincipal = loan.payments.filter(p => p.paymentType === 'principal').reduce((a, c) => a + c.amount, 0);
-                                        const pendingPrincipal = Math.max(0, loan.amount - paidPrincipal);
-                                        return (
-                                            <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
-                                                Debe: ${pendingPrincipal.toFixed(2)}
-                                            </span>
-                                        );
-                                    })()}
-                                </div>
-                                <input
-                                    type="number"
-                                    min="0"
-                                    step="0.01"
-                                    value={paymentPrincipalAmount || ''}
-                                    onChange={(e) => setPaymentPrincipalAmount(e.target.value === '' ? 0 : Math.max(0, e.target.valueAsNumber))}
-                                    onKeyDown={(e) => {
-                                        if (e.key === '-' || e.key === 'e' || e.key === 'E') {
-                                            e.preventDefault();
-                                        }
-                                    }}
-                                    placeholder="0.00"
-                                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
-                                />
-                                <p className="text-xs text-slate-500 mt-1">Pago al monto prestado</p>
+                    <div className="grid grid-cols-2 gap-4">
+                        <div>
+                            <div className="flex justify-between mb-1.5 items-center">
+                                <label className="block text-sm font-medium text-slate-700">Capital ($)</label>
+                                {selectedLoanId && (() => {
+                                    const loan = loans.find(l => l.id === selectedLoanId);
+                                    if (!loan) return null;
+                                    const paidPrincipal = loan.payments.filter(p => p.paymentType === 'principal').reduce((a, c) => a + c.amount, 0);
+                                    const pendingPrincipal = Math.max(0, loan.amount - paidPrincipal);
+                                    return (
+                                        <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
+                                            Debe: ${pendingPrincipal.toFixed(2)}
+                                        </span>
+                                    );
+                                })()}
                             </div>
-                        )}
+                            <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                value={paymentPrincipalAmount || ''}
+                                onChange={(e) => setPaymentPrincipalAmount(e.target.value === '' ? 0 : Math.max(0, e.target.valueAsNumber))}
+                                onKeyDown={(e) => {
+                                    if (e.key === '-' || e.key === 'e' || e.key === 'E') {
+                                        e.preventDefault();
+                                    }
+                                }}
+                                disabled={isEditingPayment && editingPaymentType !== 'principal'}
+                                placeholder="0.00"
+                                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all disabled:opacity-60 disabled:cursor-not-allowed disabled:bg-slate-100"
+                            />
+                            <p className="text-xs text-slate-500 mt-1">Pago al monto prestado</p>
+                        </div>
 
-                        {(!isEditingPayment || editingPaymentType === 'interest') && (
-                            <div>
-                                <div className="flex justify-between mb-1.5 items-center">
-                                    <label className="block text-sm font-medium text-slate-700">Interés ($)</label>
-                                    {selectedLoanId && (() => {
-                                        const loan = loans.find(l => l.id === selectedLoanId);
-                                        if (!loan) return null;
-                                        const calcs = calculateTotalDue(loan);
-                                        const paidInterest = loan.payments.filter(p => p.paymentType === 'interest').reduce((a, c) => a + c.amount, 0);
-                                        // Total interest due is baseInterest + overdueInterest (from calcs)
-                                        const pendingInterest = Math.max(0, calcs.totalInterest - paidInterest);
-                                        return (
-                                            <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
-                                                Debe: ${pendingInterest.toFixed(2)}
-                                            </span>
-                                        );
-                                    })()}
-                                </div>
-                                <input
-                                    type="number"
-                                    min="0"
-                                    step="0.01"
-                                    value={paymentInterestAmount || ''}
-                                    onChange={(e) => setPaymentInterestAmount(e.target.value === '' ? 0 : Math.max(0, e.target.valueAsNumber))}
-                                    onKeyDown={(e) => {
-                                        if (e.key === '-' || e.key === 'e' || e.key === 'E') {
-                                            e.preventDefault();
-                                        }
-                                    }}
-                                    placeholder="0.00"
-                                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
-                                />
-                                <p className="text-xs text-slate-500 mt-1">Pago a intereses</p>
+                        <div>
+                            <div className="flex justify-between mb-1.5 items-center">
+                                <label className="block text-sm font-medium text-slate-700">Interés ($)</label>
+                                {selectedLoanId && (() => {
+                                    const loan = loans.find(l => l.id === selectedLoanId);
+                                    if (!loan) return null;
+                                    const calcs = calculateTotalDue(loan);
+                                    const paidInterest = loan.payments.filter(p => p.paymentType === 'interest').reduce((a, c) => a + c.amount, 0);
+                                    // Total interest due is baseInterest + overdueInterest (from calcs)
+                                    const pendingInterest = Math.max(0, calcs.totalInterest - paidInterest);
+                                    return (
+                                        <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
+                                            Debe: ${pendingInterest.toFixed(2)}
+                                        </span>
+                                    );
+                                })()}
                             </div>
-                        )}
-
-
+                            <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                value={paymentInterestAmount || ''}
+                                onChange={(e) => setPaymentInterestAmount(e.target.value === '' ? 0 : Math.max(0, e.target.valueAsNumber))}
+                                onKeyDown={(e) => {
+                                    if (e.key === '-' || e.key === 'e' || e.key === 'E') {
+                                        e.preventDefault();
+                                    }
+                                }}
+                                disabled={isEditingPayment && editingPaymentType !== 'interest'}
+                                placeholder="0.00"
+                                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all disabled:opacity-60 disabled:cursor-not-allowed disabled:bg-slate-100"
+                            />
+                            <p className="text-xs text-slate-500 mt-1">Pago a intereses</p>
+                        </div>
                     </div>
 
                     {(paymentPrincipalAmount <= 0 && paymentInterestAmount <= 0) && (
@@ -1029,38 +995,15 @@ const Loans: React.FC = () => {
                     const member = selectedLoanHistory.borrowerType === 'member' ? members.find(m => m.id === selectedLoanHistory.memberId) : null;
                     const borrowerName = selectedLoanHistory.borrowerType === 'member' ? (member?.name || 'Socio Desconocido') : selectedLoanHistory.clientName;
 
-                    // Re-calculate local check specifically for the modal
-                    const getNextDueDate = () => {
-                        const principalPayments = selectedLoanHistory.payments
-                            .filter(p => p.paymentType === 'principal')
-                            .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-
-                        let baseDate;
-                        if (principalPayments.length > 0) {
-                            const lastPaymentDate = new Date(principalPayments[0].date);
-                            baseDate = new Date(lastPaymentDate);
-                            baseDate.setMonth(baseDate.getMonth() + 1);
-                        } else {
-                            baseDate = new Date(selectedLoanHistory.endDate);
-                        }
-
-                        // Auto-advance due date if it's in the past (Rolling Due Date)
-                        const today = new Date();
-                        today.setHours(0, 0, 0, 0);
-
-                        // While the due date is strictly in the past, move to the next month to show the NEXT deadline.
-                        // Standard setMonth behavior handles day overflow automatically (e.g. Jan 30 + 1 month -> Mar 2 if non-leap year)
-                        // This matches the user's request for "sumar los dias del mes anterior" in overflow cases.
-                        while (baseDate < today) {
-                            baseDate.setMonth(baseDate.getMonth() + 1);
-                        }
-
-                        return baseDate;
-                    };
-
-                    const nextDueDate = getNextDueDate();
-                    const isOverdue = new Date() > nextDueDate && selectedLoanHistory.status !== 'paid';
+                    const originalDueDate = new Date(selectedLoanHistory.endDate);
+                    const isOverdue = new Date() > originalDueDate && selectedLoanHistory.status !== 'paid';
                     const calculations = calculateTotalDue(selectedLoanHistory);
+
+                    // La próxima fecha de corte avanza 1 mes por cada mes de mora generado
+                    const nextDueDate = new Date(selectedLoanHistory.endDate);
+                    if (calculations.monthsOverdue > 0) {
+                        nextDueDate.setMonth(nextDueDate.getMonth() + calculations.monthsOverdue);
+                    }
 
                     return (
                         <div className="space-y-6">
@@ -1156,7 +1099,10 @@ const Loans: React.FC = () => {
                                                 <p className="text-[10px] text-slate-400">Tasa fija del {selectedLoanHistory.interestRate}%</p>
                                             </div>
                                         </div>
-                                        <p className="font-bold text-slate-900">+${calculations.baseInterest.toFixed(2)}</p>
+                                        <div className="text-right">
+                                            <p className="font-bold text-slate-900">+${calculations.baseInterest.toFixed(2)}</p>
+                                            <p className="text-[10px] text-emerald-600 font-bold mt-0.5">Total ${(selectedLoanHistory.amount + calculations.baseInterest).toFixed(2)}</p>
+                                        </div>
                                     </div>
 
                                     {/* Overdue Interest Rows */}
@@ -1177,6 +1123,7 @@ const Loans: React.FC = () => {
                                                 <div className="text-right">
                                                     <p className="font-bold text-red-700">+${item.interest.toFixed(2)}</p>
                                                     <p className="text-[9px] text-red-400">sobre ${item.principal.toFixed(2)} pendientes</p>
+                                                    <p className="text-[10px] text-emerald-600 font-bold mt-0.5">Total ${(item.principal + item.interest).toFixed(2)}</p>
                                                 </div>
                                             </div>
                                         ))
@@ -1224,7 +1171,7 @@ const Loans: React.FC = () => {
 
                                         const displayTransactions = transactionsWithBalance
                                             .filter(t => t.type === 'payment')
-                                            .sort((a, b) => b.dateObj.getTime() - a.dateObj.getTime());
+                                            .reverse();
 
                                         if (displayTransactions.length === 0) {
                                             return (
@@ -1265,10 +1212,16 @@ const Loans: React.FC = () => {
                                                         <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity bg-white shadow-sm border border-slate-100 rounded-lg p-0.5">
                                                             <button
                                                                 onClick={(e) => {
-                                                                    e.stopPropagation();
                                                                     setSelectedLoanId(selectedLoanHistory.id);
                                                                     setEditingPaymentId(item.id);
-                                                                    setPaymentPrincipalAmount(item.amount);
+                                                                    setEditingPaymentType(item.paymentType);
+                                                                    if (item.paymentType === 'principal') {
+                                                                        setPaymentPrincipalAmount(item.amount);
+                                                                        setPaymentInterestAmount(0);
+                                                                    } else {
+                                                                        setPaymentPrincipalAmount(0);
+                                                                        setPaymentInterestAmount(item.amount);
+                                                                    }
                                                                     setPaymentDate(item.dateObj.toISOString().split('T')[0]);
                                                                     setIsEditingPayment(true);
                                                                     setPaymentModalOpen(true);
