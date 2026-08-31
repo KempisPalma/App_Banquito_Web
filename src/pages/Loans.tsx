@@ -533,9 +533,15 @@ const Loans: React.FC = () => {
                                                 </span>
                                             </div>
 
-                                            <div className="pt-2 border-t border-slate-100 flex justify-between items-end">
-                                                <span className="text-xs text-slate-500 font-medium">Total a Pagar</span>
-                                                <span className="text-lg font-bold text-slate-900">${calculations.remaining.toFixed(2)}</span>
+                                            <div className="pt-2 border-t border-slate-100">
+                                                <div className="flex justify-between items-end mb-1.5">
+                                                    <span className="text-xs text-slate-500 font-medium">Total a Pagar</span>
+                                                    <span className="text-lg font-bold text-slate-900">${calculations.remaining.toFixed(2)}</span>
+                                                </div>
+                                                <div className="flex justify-between text-[10px] font-semibold text-emerald-600 bg-emerald-50 rounded-lg px-2 py-1">
+                                                    <span>Capital: ${Math.max(0, calculations.principal - loan.payments.filter(p => p.paymentType === 'principal').reduce((a, p) => a + p.amount, 0)).toFixed(2)}</span>
+                                                    <span>Interés: ${Math.max(0, calculations.totalInterest - loan.payments.filter(p => p.paymentType === 'interest').reduce((a, p) => a + p.amount, 0)).toFixed(2)}</span>
+                                                </div>
                                             </div>
                                         </div>
 
@@ -1033,7 +1039,11 @@ const Loans: React.FC = () => {
                                         </div>
                                         <div className="bg-white p-3 rounded-xl border border-slate-100 shadow-sm">
                                             <p className="text-[10px] text-slate-400 uppercase font-bold tracking-wider mb-1">Total a Pagar</p>
-                                            <p className="text-lg font-black text-slate-900">${calculations.remaining.toFixed(2)}</p>
+                                            <p className="text-lg font-black text-slate-900 mb-2">${calculations.remaining.toFixed(2)}</p>
+                                            <div className="flex justify-between text-[10px] font-semibold text-emerald-600 bg-emerald-50 rounded-lg px-2 py-1">
+                                                <span>Capital: ${Math.max(0, calculations.principal - selectedLoanHistory.payments.filter(p => p.paymentType === 'principal').reduce((a, p) => a + p.amount, 0)).toFixed(2)}</span>
+                                                <span>Interés: ${Math.max(0, calculations.totalInterest - selectedLoanHistory.payments.filter(p => p.paymentType === 'interest').reduce((a, p) => a + p.amount, 0)).toFixed(2)}</span>
+                                            </div>
                                         </div>
                                     </div>
 
