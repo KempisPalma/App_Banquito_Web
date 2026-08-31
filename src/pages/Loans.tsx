@@ -277,12 +277,6 @@ const Loans: React.FC = () => {
         // Parse date carefully to local time to avoid UTC shifting, and set to end of day (23:59:59)
         const [year, month, day] = loan.endDate.split('T')[0].split('-');
         const endDate = new Date(Number(year), Number(month) - 1, Number(day), 23, 59, 59, 999);
-        // Calcular capital pendiente al momento del vencimiento (o actual si no ha vencido)
-        // Se toman TODOS los abonos de capital registrados hasta hoy para el cálculo del interés base
-        const principalPaidSoFar = loan.payments
-            .filter(p => p.paymentType === 'principal')
-            .reduce((acc, p) => acc + p.amount, 0);
-        const remainingPrincipal = Math.max(0, loan.amount - principalPaidSoFar);
 
         // Interés base: SIEMPRE sobre el monto ORIGINAL prestado (no el pendiente).
         // Este interés se fija al momento del préstamo y no cambia.
@@ -1211,10 +1205,10 @@ const Loans: React.FC = () => {
                                                     {currentUser?.role !== 'socio' && (
                                                         <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity bg-white shadow-sm border border-slate-100 rounded-lg p-0.5">
                                                             <button
-                                                                onClick={(e) => {
+                                                                onClick={() => {
                                                                     setSelectedLoanId(selectedLoanHistory.id);
                                                                     setEditingPaymentId(item.id);
-                                                                    setEditingPaymentType(item.paymentType);
+                                                                    setEditingPaymentType(item.paymentType as 'principal' | 'interest' | null);
                                                                     if (item.paymentType === 'principal') {
                                                                         setPaymentPrincipalAmount(item.amount);
                                                                         setPaymentInterestAmount(0);
