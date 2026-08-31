@@ -1213,7 +1213,7 @@ const Loans: React.FC = () => {
                                                     </div>
 
                                                     {currentUser?.role !== 'socio' && (
-                                                        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity bg-white shadow-sm border border-slate-100 rounded-lg p-0.5">
+                                                        <div className="flex items-center gap-1 transition-opacity bg-white shadow-sm border border-slate-100 rounded-lg p-0.5">
                                                             <button
                                                                 onClick={() => {
                                                                     setSelectedLoanId(selectedLoanHistory.id);
@@ -1230,7 +1230,7 @@ const Loans: React.FC = () => {
                                                                     setIsEditingPayment(true);
                                                                     setPaymentModalOpen(true);
                                                                 }}
-                                                                className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-md transition-colors"
+                                                                className="p-1.5 text-slate-300 group-hover:text-blue-500 hover:!text-blue-700 hover:bg-blue-50 rounded-md transition-colors"
                                                                 title="Editar pago"
                                                             >
                                                                 <Edit2 size={14} />
@@ -1246,7 +1246,7 @@ const Loans: React.FC = () => {
                                                                     });
                                                                     setDeleteConfirmOpen(true);
                                                                 }}
-                                                                className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors"
+                                                                className="p-1.5 text-slate-300 group-hover:text-red-500 hover:!text-red-700 hover:bg-red-50 rounded-md transition-colors"
                                                                 title="Eliminar pago"
                                                             >
                                                                 <Trash2 size={14} />
