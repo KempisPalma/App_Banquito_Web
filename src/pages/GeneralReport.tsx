@@ -4,6 +4,7 @@ import { Card } from '../components/ui/Card';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Wallet, TrendingUp, Gift, Calendar, ChevronRight, X, Download } from 'lucide-react';
 import { MemberPaymentHistory } from '../components/MemberPaymentHistory';
+import { printGeneralReport } from '../utils/generalReportPrint';
 
 const StatCard: React.FC<{ title: string; value: string; icon: any; color: string; subtitle?: string; children?: React.ReactNode }> = ({ title, value, icon: Icon, color, subtitle, children }) => {
     const getStyle = (colorClass: string) => {
@@ -273,7 +274,17 @@ const GeneralReport: React.FC = () => {
                     </div>
 
                     <button
-                        onClick={() => window.print()}
+                        onClick={() =>
+                            printGeneralReport({
+                                year: selectedYear,
+                                members,
+                                weeklyPayments,
+                                monthlyFees,
+                                loans,
+                                activities,
+                                memberActivities
+                            })
+                        }
                         className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-slate-800 to-slate-900 text-white rounded-xl hover:from-slate-700 hover:to-slate-800 transition-all shadow-md hover:shadow-lg font-medium"
                     >
                         <Download size={18} />
