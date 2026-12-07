@@ -1,4 +1,4 @@
-﻿import React from 'react';
+import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useBanquito } from '../context/BanquitoContext';
 import { Users, DollarSign, TrendingUp, AlertCircle, ArrowUpRight, ArrowDownRight, Activity, Calendar } from 'lucide-react';
@@ -73,7 +73,7 @@ const StatCard: React.FC<{ title: string; value: string; icon: any; color: strin
 
                 <div className="space-y-1">
                     <p className="text-sm text-slate-500 font-medium">{title}</p>
-                    <h3 className="text-3xl font-black text-slate-800 tracking-tight">{value}</h3>
+                    <h3 className="text-3xl font-black text-slate-800 tracking-tight" translate="no">{value}</h3>
                 </div>
 
                 {children && (
@@ -88,7 +88,7 @@ const StatCard: React.FC<{ title: string; value: string; icon: any; color: strin
 
 const Dashboard: React.FC = () => {
     const navigate = useNavigate();
-    const { members, weeklyPayments, loans, monthlyFees, activities, memberActivities, currentUser } = useBanquito();
+    const { members, weeklyPayments, loans, monthlyFees, activities, memberActivities, currentUser, isLoading } = useBanquito();
     const [isMembersModalOpen, setIsMembersModalOpen] = React.useState(false);
     const [isSavingsModalOpen, setIsSavingsModalOpen] = React.useState(false);
     const [isLoansModalOpen, setIsLoansModalOpen] = React.useState(false);
@@ -244,6 +244,32 @@ const Dashboard: React.FC = () => {
         hidden: { opacity: 0, y: 20 },
         show: { opacity: 1, y: 0 }
     };
+
+    if (isLoading) {
+        return (
+            <div className="space-y-8 animate-pulse">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div>
+                        <div className="h-8 w-52 bg-slate-200 rounded-xl" />
+                        <div className="h-4 w-72 bg-slate-200/80 rounded-lg mt-2" />
+                    </div>
+                    <div className="h-8 w-36 bg-emerald-100 rounded-full" />
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+                    {[0, 1, 2, 3].map((idx) => (
+                        <div key={idx} className="bg-white rounded-2xl p-6 border border-slate-100 shadow-sm space-y-4">
+                            <div className="w-14 h-14 rounded-2xl bg-slate-200" />
+                            <div className="space-y-2">
+                                <div className="h-4 w-28 bg-slate-200 rounded" />
+                                <div className="h-8 w-32 bg-slate-200 rounded-lg" />
+                            </div>
+                        </div>
+                    ))}
+                </div>
+                <div className="bg-white rounded-2xl p-6 border border-slate-100 shadow-sm h-48" />
+            </div>
+        );
+    }
 
     return (
         <motion.div

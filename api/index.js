@@ -16,6 +16,149 @@ const handleError = (res, error) => {
     res.status(500).json({ success: false, error: error.message || 'Internal server error' });
 };
 
+// Fetch all rows from Supabase without hitting the default 1000-row PostgREST cap
+const SUPABASE_PAGE_SIZE = 1000;
+const fetchAllRows = async (buildQuery) => {
+    const allRows = [];
+    let from = 0;
+
+    while (true) {
+        const { data, error } = await buildQuery().range(from, from + SUPABASE_PAGE_SIZE - 1);
+        if (error) throw error;
+        if (!data || data.length === 0) break;
+
+        allRows.push(...data);
+        if (data.length < SUPABASE_PAGE_SIZE) break;
+        from += SUPABASE_PAGE_SIZE;
+    }
+
+    return allRows;
+};
+
+// Shared row transformers (snake_case DB -> camelCase API)
+const parseJsonArray = (val) => {
+    if (Array.isArray(val)) return val;
+    if (typeof val === 'string') {
+        try { return JSON.parse(val); } catch { return []; }
+    }
+    return [];
+};
+
+const transformUser = (u) => ({
+    id: u.id,
+    username: u.username,
+    password: u.password,
+    name: u.name,
+    role: u.role,
+    memberId: u.member_id,
+    permissions: parseJsonArray(u.permissions),
+    active: u.active
+});
+
+const transformMember = (m) => ({
+    id: m.id,
+    name: m.name,
+    cedula: m.cedula,
+    aliases: parseJsonArray(m.aliases),
+    phone: m.phone,
+    active: m.active,
+    joinedDate: m.joined_date
+});
+
+const transformWeeklyPayment = (p) => ({
+    id: p.id,
+    memberId: p.member_id,
+    actionAlias: p.action_alias,
+    year: p.year,
+    month: p.month,
+    week: p.week,
+    amount: parseFloat(p.amount),
+    date: p.date
+});
+
+const transformMonthlyFee = (f) => ({
+    id: f.id,
+    memberId: f.member_id,
+    actionAlias: f.action_alias,
+    year: f.year,
+    month: f.month,
+    amount: parseFloat(f.amount),
+    date: f.date
+});
+
+const transformActivity = (a) => ({
+    id: a.id,
+    name: a.name,
+    date: a.date,
+    description: a.description,
+    ticketPrice: parseFloat(a.ticket_price),
+    totalTicketsPerMember: a.total_tickets_per_member,
+    investment: a.investment ? parseFloat(a.investment) : null
+});
+
+const transformMemberActivity = (ma) => ({
+    id: ma.id,
+    activityId: ma.activity_id,
+    memberId: ma.member_id,
+    actionAlias: ma.action_alias,
+    ticketsSold: ma.tickets_sold,
+    ticketsReturned: ma.tickets_returned,
+    amountPaid: parseFloat(ma.amount_paid),
+    fullyPaid: ma.fully_paid
+});
+
+const transformLoan = (l) => ({
+    id: l.id,
+    memberId: l.member_id,
+    actionAlias: l.action_alias,
+    clientName: l.client_name,
+    borrowerType: l.borrower_type,
+    amount: parseFloat(l.amount),
+    interestRate: parseFloat(l.interest_rate),
+    startDate: l.start_date,
+    endDate: l.end_date,
+    status: l.status,
+    pendingPrincipal: l.pending_principal !== null ? parseFloat(l.pending_principal) : parseFloat(l.amount),
+    pendingInterest: l.pending_interest !== null ? parseFloat(l.pending_interest) : 0,
+    lastPaymentDate: l.last_payment_date,
+    nextDueDate: l.next_due_date,
+    payments: l.loan_payments ? l.loan_payments.map(p => ({
+        id: p.id,
+        loanId: p.loan_id,
+        amount: parseFloat(p.amount),
+        paymentType: p.payment_type,
+        date: p.date
+    })) : []
+});
+
+// Unified initial load endpoint (reduces 7 Vercel cold-start round-trips to 1)
+app.get('/api/bootstrap', async (req, res) => {
+    try {
+        const [members, weeklyPayments, monthlyFees, activities, memberActivities, loans, users] = await Promise.all([
+            fetchAllRows(() => supabase.from('members').select('*').order('joined_date', { ascending: true, nullsFirst: true })),
+            fetchAllRows(() => supabase.from('weekly_payments').select('*')),
+            fetchAllRows(() => supabase.from('monthly_fees').select('*')),
+            fetchAllRows(() => supabase.from('activities').select('*')),
+            fetchAllRows(() => supabase.from('member_activities').select('*')),
+            fetchAllRows(() => supabase.from('loans').select('*, loan_payments (*)')),
+            fetchAllRows(() => supabase.from('users').select('*'))
+        ]);
+
+        res.set('Cache-Control', 'no-store');
+        res.json({
+            members: members.map(transformMember),
+            weeklyPayments: weeklyPayments.map(transformWeeklyPayment),
+            monthlyFees: monthlyFees.map(transformMonthlyFee),
+            activities: activities.map(transformActivity),
+            memberActivities: memberActivities.map(transformMemberActivity),
+            loans: loans.map(transformLoan),
+            users: users.map(transformUser)
+        });
+    } catch (err) {
+        handleError(res, err);
+    }
+});
+
 // ==================== AUTH ROUTES ====================
 
 // Login
@@ -117,26 +260,8 @@ app.post('/api/auth/register', async (req, res) => {
 
 app.get('/api/users', async (req, res) => {
     try {
-        const { data: users, error } = await supabase
-            .from('users')
-            .select('*');
-        if (error) throw error;
-
-        // Transform snake_case to camelCase and ensure permissions are proper objects
-        const transformedUsers = users.map(u => ({
-            id: u.id,
-            username: u.username,
-            password: u.password,
-            name: u.name,
-            role: u.role,
-            memberId: u.member_id,
-            permissions: typeof u.permissions === 'string'
-                ? ((() => { try { return JSON.parse(u.permissions); } catch (e) { return []; } })())
-                : (u.permissions || []),
-            active: u.active
-        }));
-
-        res.json(transformedUsers);
+        const users = await fetchAllRows(() => supabase.from('users').select('*'));
+        res.json(users.map(transformUser));
     } catch (err) {
         handleError(res, err);
     }
@@ -263,25 +388,10 @@ app.put('/api/settings/:userId', async (req, res) => {
 
 app.get('/api/members', async (req, res) => {
     try {
-        const { data: members, error } = await supabase.from('members').select('*').order('joined_date', { ascending: true, nullsFirst: true });
-        if (error) throw error;
-
-        const transformedMembers = members.map(m => {
-            let aliases = m.aliases || [];
-            if (typeof aliases === 'string') {
-                try { aliases = JSON.parse(aliases); } catch (e) { aliases = []; }
-            }
-            return {
-                id: m.id,
-                name: m.name,
-                cedula: m.cedula,
-                aliases: aliases,
-                phone: m.phone,
-                active: m.active,
-                joinedDate: m.joined_date // Transform snake_case to camelCase
-            };
-        });
-        res.json(transformedMembers);
+        const members = await fetchAllRows(() =>
+            supabase.from('members').select('*').order('joined_date', { ascending: true, nullsFirst: true })
+        );
+        res.json(members.map(transformMember));
     } catch (err) {
         handleError(res, err);
     }
@@ -497,19 +607,8 @@ app.delete('/api/members/:id', async (req, res) => {
 
 app.get('/api/payments/weekly', async (req, res) => {
     try {
-        const { data: payments, error } = await supabase.from('weekly_payments').select('*');
-        if (error) throw error;
-
-        res.json(payments.map(p => ({
-            id: p.id,
-            memberId: p.member_id,
-            actionAlias: p.action_alias,
-            year: p.year,
-            month: p.month,
-            week: p.week,
-            amount: parseFloat(p.amount), // Ensure number
-            date: p.date
-        })));
+        const payments = await fetchAllRows(() => supabase.from('weekly_payments').select('*'));
+        res.json(payments.map(transformWeeklyPayment));
     } catch (err) {
         handleError(res, err);
     }
@@ -580,18 +679,8 @@ app.post('/api/payments/weekly', async (req, res) => {
 
 app.get('/api/payments/monthly', async (req, res) => {
     try {
-        const { data: fees, error } = await supabase.from('monthly_fees').select('*');
-        if (error) throw error;
-
-        res.json(fees.map(f => ({
-            id: f.id,
-            memberId: f.member_id,
-            actionAlias: f.action_alias,
-            year: f.year,
-            month: f.month,
-            amount: parseFloat(f.amount),
-            date: f.date
-        })));
+        const fees = await fetchAllRows(() => supabase.from('monthly_fees').select('*'));
+        res.json(fees.map(transformMonthlyFee));
     } catch (err) {
         handleError(res, err);
     }
@@ -648,18 +737,8 @@ app.post('/api/payments/monthly', async (req, res) => {
 
 app.get('/api/activities', async (req, res) => {
     try {
-        const { data: activities, error } = await supabase.from('activities').select('*');
-        if (error) throw error;
-
-        res.json(activities.map(a => ({
-            id: a.id,
-            name: a.name,
-            date: a.date,
-            description: a.description,
-            ticketPrice: parseFloat(a.ticket_price),
-            totalTicketsPerMember: a.total_tickets_per_member,
-            investment: a.investment ? parseFloat(a.investment) : null
-        })));
+        const activities = await fetchAllRows(() => supabase.from('activities').select('*'));
+        res.json(activities.map(transformActivity));
     } catch (err) {
         handleError(res, err);
     }
@@ -763,19 +842,8 @@ app.delete('/api/activities/:id', async (req, res) => {
 
 app.get('/api/member-activities', async (req, res) => {
     try {
-        const { data: mas, error } = await supabase.from('member_activities').select('*');
-        if (error) throw error;
-
-        res.json(mas.map(ma => ({
-            id: ma.id,
-            activityId: ma.activity_id,
-            memberId: ma.member_id,
-            actionAlias: ma.action_alias,
-            ticketsSold: ma.tickets_sold,
-            ticketsReturned: ma.tickets_returned,
-            amountPaid: parseFloat(ma.amount_paid),
-            fullyPaid: ma.fully_paid
-        })));
+        const mas = await fetchAllRows(() => supabase.from('member_activities').select('*'));
+        res.json(mas.map(transformMemberActivity));
     } catch (err) {
         handleError(res, err);
     }
@@ -806,40 +874,13 @@ app.put('/api/member-activities/:id', async (req, res) => {
 
 app.get('/api/loans', async (req, res) => {
     try {
-        const { data: loans, error } = await supabase
-            .from('loans')
-            .select(`
+        const loans = await fetchAllRows(() =>
+            supabase.from('loans').select(`
                 *,
                 loan_payments (*)
-            `);
-
-        if (error) throw error;
-
-        const result = loans.map(l => ({
-            id: l.id,
-            memberId: l.member_id,
-            actionAlias: l.action_alias,
-            clientName: l.client_name,
-            borrowerType: l.borrower_type,
-            amount: parseFloat(l.amount),
-            interestRate: parseFloat(l.interest_rate),
-            startDate: l.start_date,
-            endDate: l.end_date,
-            status: l.status,
-            pendingPrincipal: l.pending_principal !== null ? parseFloat(l.pending_principal) : parseFloat(l.amount),
-            pendingInterest: l.pending_interest !== null ? parseFloat(l.pending_interest) : 0,
-            lastPaymentDate: l.last_payment_date,
-            nextDueDate: l.next_due_date,
-            payments: l.loan_payments ? l.loan_payments.map(p => ({
-                id: p.id,
-                loanId: p.loan_id,
-                amount: parseFloat(p.amount),
-                paymentType: p.payment_type,
-                date: p.date
-            })) : []
-        }));
-
-        res.json(result);
+            `)
+        );
+        res.json(loans.map(transformLoan));
     } catch (err) {
         handleError(res, err);
     }

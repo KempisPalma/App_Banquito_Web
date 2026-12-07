@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import type { Member, WeeklyPayment, MonthlyFee, Activity, MemberActivity, Loan, User } from '../types';
 
 const API_BASE = '/api';
@@ -68,27 +68,100 @@ export const BanquitoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     });
     const [isLoading, setIsLoading] = useState(true);
 
-    // Load all data from API
-    const loadData = useCallback(async () => {
+    // Debounced + serialized persistence queue per key (prevents input lag & race conditions)
+    const persistTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+    const pendingTasksRef = useRef<Map<string, () => Promise<void>>>(new Map());
+    const inFlightKeysRef = useRef<Set<string>>(new Set());
+
+    const runPersistKey = useCallback(async (key: string) => {
+        if (inFlightKeysRef.current.has(key)) return;
+        const task = pendingTasksRef.current.get(key);
+        if (!task) return;
+
+        pendingTasksRef.current.delete(key);
+        inFlightKeysRef.current.add(key);
         try {
-            const [membersRes, weeklyRes, monthlyRes, activitiesRes, memberActRes, loansRes, usersRes] = await Promise.all([
-                fetch(`${API_BASE}/members`),
-                fetch(`${API_BASE}/payments/weekly`),
-                fetch(`${API_BASE}/payments/monthly`),
-                fetch(`${API_BASE}/activities`),
-                fetch(`${API_BASE}/member-activities`),
-                fetch(`${API_BASE}/loans`),
-                fetch(`${API_BASE}/users`)
+            await task();
+        } catch (error) {
+            console.error(`Error persisting ${key}:`, error);
+        } finally {
+            inFlightKeysRef.current.delete(key);
+            if (pendingTasksRef.current.has(key)) {
+                void runPersistKey(key);
+            }
+        }
+    }, []);
+
+    const schedulePersist = useCallback((key: string, task: () => Promise<void>, delayMs = 350) => {
+        const existingTimer = persistTimersRef.current.get(key);
+        if (existingTimer) clearTimeout(existingTimer);
+
+        pendingTasksRef.current.set(key, task);
+        const timer = setTimeout(() => {
+            persistTimersRef.current.delete(key);
+            void runPersistKey(key);
+        }, delayMs);
+        persistTimersRef.current.set(key, timer);
+    }, [runPersistKey]);
+
+    useEffect(() => {
+        const flushPendingSaves = () => {
+            persistTimersRef.current.forEach((timer, key) => {
+                clearTimeout(timer);
+                persistTimersRef.current.delete(key);
+                void runPersistKey(key);
+            });
+        };
+
+        window.addEventListener('pagehide', flushPendingSaves);
+        return () => {
+            window.removeEventListener('pagehide', flushPendingSaves);
+            flushPendingSaves();
+        };
+    }, [runPersistKey]);
+
+    // Load all data from API atomically (1 request via /api/bootstrap with fallback)
+    const loadData = useCallback(async (attempt = 1): Promise<void> => {
+        try {
+            const bootstrapRes = await fetch(`${API_BASE}/bootstrap`, { cache: 'no-store' });
+            if (bootstrapRes.ok) {
+                const data = await bootstrapRes.json();
+                setMembers(data.members || []);
+                setWeeklyPayments(data.weeklyPayments || []);
+                setMonthlyFees(data.monthlyFees || []);
+                setActivities(data.activities || []);
+                setMemberActivities(data.memberActivities || []);
+                setLoans(data.loans || []);
+                setUsers(data.users || []);
+                return;
+            }
+
+            // Fallback to individual endpoints, resolving all JSON payloads before updating state
+            const responses = await Promise.all([
+                fetch(`${API_BASE}/members`, { cache: 'no-store' }),
+                fetch(`${API_BASE}/payments/weekly`, { cache: 'no-store' }),
+                fetch(`${API_BASE}/payments/monthly`, { cache: 'no-store' }),
+                fetch(`${API_BASE}/activities`, { cache: 'no-store' }),
+                fetch(`${API_BASE}/member-activities`, { cache: 'no-store' }),
+                fetch(`${API_BASE}/loans`, { cache: 'no-store' }),
+                fetch(`${API_BASE}/users`, { cache: 'no-store' })
             ]);
 
-            if (membersRes.ok) setMembers(await membersRes.json());
-            if (weeklyRes.ok) setWeeklyPayments(await weeklyRes.json());
-            if (monthlyRes.ok) setMonthlyFees(await monthlyRes.json());
-            if (activitiesRes.ok) setActivities(await activitiesRes.json());
-            if (memberActRes.ok) setMemberActivities(await memberActRes.json());
-            if (loansRes.ok) setLoans(await loansRes.json());
-            if (usersRes.ok) setUsers(await usersRes.json());
+            const [membersData, weeklyData, monthlyData, activitiesData, memberActData, loansData, usersData] =
+                await Promise.all(responses.map(r => (r.ok ? r.json() : Promise.resolve(null))));
+
+            if (membersData) setMembers(membersData);
+            if (weeklyData) setWeeklyPayments(weeklyData);
+            if (monthlyData) setMonthlyFees(monthlyData);
+            if (activitiesData) setActivities(activitiesData);
+            if (memberActData) setMemberActivities(memberActData);
+            if (loansData) setLoans(loansData);
+            if (usersData) setUsers(usersData);
         } catch (error) {
+            if (attempt < 2) {
+                await new Promise(resolve => setTimeout(resolve, 1000));
+                return loadData(attempt + 1);
+            }
             console.error('Error loading data from API:', error);
         } finally {
             setIsLoading(false);
@@ -258,50 +331,102 @@ export const BanquitoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
 
     // ==================== PAYMENTS ====================
-    const recordWeeklyPayment = async (memberId: string, year: number, month: number, week: number, amount: number, actionAlias?: string) => {
-        try {
-            await fetch(`${API_BASE}/payments/weekly`, {
+    const recordWeeklyPayment = (memberId: string, year: number, month: number, week: number, amount: number, actionAlias?: string) => {
+        const nowIso = new Date().toISOString();
+        const normalizedAlias = actionAlias || '';
+        const matchesCell = (p: WeeklyPayment) =>
+            p.memberId === memberId &&
+            p.year === year &&
+            p.month === month &&
+            p.week === week &&
+            (p.actionAlias || '') === normalizedAlias;
+
+        // Instant optimistic state update for responsive typing/clearing
+        setWeeklyPayments(prev => {
+            const existingIndex = prev.findIndex(matchesCell);
+            if (existingIndex !== -1) {
+                return prev.map((p, idx) => (idx === existingIndex ? { ...p, amount, date: nowIso } : p));
+            }
+            return [
+                ...prev,
+                {
+                    id: `temp-weekly-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+                    memberId,
+                    actionAlias,
+                    year,
+                    month,
+                    week,
+                    amount,
+                    date: nowIso
+                }
+            ];
+        });
+
+        const cellKey = `weekly:${memberId}:${normalizedAlias}:${year}:${month}:${week}`;
+        schedulePersist(cellKey, async () => {
+            const res = await fetch(`${API_BASE}/payments/weekly`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
+                keepalive: true,
                 body: JSON.stringify({ memberId, actionAlias, year, month, week, amount })
             });
+            if (!res.ok) throw new Error('Error recording weekly payment');
 
-            // Update local state
-            const exists = weeklyPayments.find(p =>
-                p.memberId === memberId && p.year === year && p.month === month && p.week === week && p.actionAlias === actionAlias
-            );
-            if (exists) {
-                setWeeklyPayments(weeklyPayments.map(p => p.id === exists.id ? { ...p, amount } : p));
-            } else {
-                // Reload to get the new payment with ID
-                const res = await fetch(`${API_BASE}/payments/weekly`);
-                if (res.ok) setWeeklyPayments(await res.json());
+            const data = await res.json();
+            if (data?.id) {
+                setWeeklyPayments(prev =>
+                    prev.map(p => (matchesCell(p) && p.id.startsWith('temp-') ? { ...p, id: data.id } : p))
+                );
             }
-        } catch (error) {
-            console.error('Error recording weekly payment:', error);
-        }
+        });
     };
 
-    const recordMonthlyFee = async (memberId: string, year: number, month: number, amount: number, actionAlias?: string) => {
-        try {
-            await fetch(`${API_BASE}/payments/monthly`, {
+    const recordMonthlyFee = (memberId: string, year: number, month: number, amount: number, actionAlias?: string) => {
+        const nowIso = new Date().toISOString();
+        const normalizedAlias = actionAlias || '';
+        const matchesCell = (f: MonthlyFee) =>
+            f.memberId === memberId &&
+            f.year === year &&
+            f.month === month &&
+            (f.actionAlias || '') === normalizedAlias;
+
+        // Instant optimistic state update for responsive typing/clearing
+        setMonthlyFees(prev => {
+            const existingIndex = prev.findIndex(matchesCell);
+            if (existingIndex !== -1) {
+                return prev.map((f, idx) => (idx === existingIndex ? { ...f, amount, date: nowIso } : f));
+            }
+            return [
+                ...prev,
+                {
+                    id: `temp-monthly-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+                    memberId,
+                    actionAlias,
+                    year,
+                    month,
+                    amount,
+                    date: nowIso
+                }
+            ];
+        });
+
+        const cellKey = `monthly:${memberId}:${normalizedAlias}:${year}:${month}`;
+        schedulePersist(cellKey, async () => {
+            const res = await fetch(`${API_BASE}/payments/monthly`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
+                keepalive: true,
                 body: JSON.stringify({ memberId, actionAlias, year, month, amount })
             });
+            if (!res.ok) throw new Error('Error recording monthly fee');
 
-            const exists = monthlyFees.find(f =>
-                f.memberId === memberId && f.year === year && f.month === month && f.actionAlias === actionAlias
-            );
-            if (exists) {
-                setMonthlyFees(monthlyFees.map(f => f.id === exists.id ? { ...f, amount } : f));
-            } else {
-                const res = await fetch(`${API_BASE}/payments/monthly`);
-                if (res.ok) setMonthlyFees(await res.json());
+            const data = await res.json();
+            if (data?.id) {
+                setMonthlyFees(prev =>
+                    prev.map(f => (matchesCell(f) && f.id.startsWith('temp-') ? { ...f, id: data.id } : f))
+                );
             }
-        } catch (error) {
-            console.error('Error recording monthly fee:', error);
-        }
+        });
     };
 
     // ==================== ACTIVITIES ====================
@@ -352,16 +477,18 @@ export const BanquitoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
 
     const updateMemberActivity = async (data: MemberActivity) => {
-        try {
-            await fetch(`${API_BASE}/member-activities/${data.id}`, {
+        // Instant optimistic update so ticket input doesn't lag
+        setMemberActivities(prev => prev.map(ma => (ma.id === data.id ? data : ma)));
+
+        schedulePersist(`member-activity:${data.id}`, async () => {
+            const res = await fetch(`${API_BASE}/member-activities/${data.id}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
+                keepalive: true,
                 body: JSON.stringify(data)
             });
-            setMemberActivities(memberActivities.map(ma => ma.id === data.id ? data : ma));
-        } catch (error) {
-            console.error('Error updating member activity:', error);
-        }
+            if (!res.ok) throw new Error('Error updating member activity');
+        });
     };
 
     // ==================== LOANS ====================
