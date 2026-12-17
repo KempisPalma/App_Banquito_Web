@@ -1,10 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useBanquito } from '../context/BanquitoContext';
 import { Plus, Gift, DollarSign, Calendar, Ticket, CheckCircle, AlertCircle, Trash2, Edit2, AlertTriangle, ArrowUpDown } from 'lucide-react';
 import Modal from '../components/Modal';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
-import { motion, AnimatePresence, Reorder } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import { clsx } from 'clsx';
 
 const Activities: React.FC = () => {
@@ -130,10 +130,8 @@ const Activities: React.FC = () => {
     };
 
     // Filter and Sort activities
-    const [orderedActivities, setOrderedActivities] = useState<typeof activities>([]);
-
-    useEffect(() => {
-        const filtered = activities.filter(a => {
+    const filteredActivities = useMemo(() => {
+        return activities.filter(a => {
             const d = new Date(a.date);
             return d.getFullYear() === selectedYear && (selectedMonth === -1 || d.getMonth() === selectedMonth);
         }).sort((a, b) => {
@@ -141,10 +139,7 @@ const Activities: React.FC = () => {
             const dateB = new Date(b.date).getTime();
             return sortOrder === 'desc' ? dateB - dateA : dateA - dateB;
         });
-        setOrderedActivities(filtered);
     }, [activities, selectedYear, selectedMonth, sortOrder]);
-
-    const filteredActivities = orderedActivities; // Use the ordered state for rendering
 
     const selectedActivity = filteredActivities.find(a => a.id === selectedActivityId) || filteredActivities[0];
     const currentMemberActivities = memberActivities
@@ -173,7 +168,7 @@ const Activities: React.FC = () => {
     ];
 
     return (
-        <div className="space-y-8">
+        <div className="space-y-8 w-full min-w-0">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                 <div>
                     <h1 className="text-3xl font-bold text-slate-900">Actividades y Rifas</h1>
@@ -242,12 +237,9 @@ const Activities: React.FC = () => {
                 </Card>
             ) : (
                 <>
-                    <Reorder.Group
-                        axis="x"
-                        values={orderedActivities}
-                        onReorder={setOrderedActivities}
-                        layoutScroll
-                        className="flex space-x-4 overflow-x-auto pb-4 scrollbar-hide px-1"
+                    <div
+                        className="flex gap-4 overflow-x-auto pb-3 px-1 w-full max-w-full touch-pan-x"
+                        style={{ WebkitOverflowScrolling: 'touch' }}
                     >
                         {filteredActivities.map(activity => {
                             const actRevenue = memberActivities
@@ -258,20 +250,15 @@ const Activities: React.FC = () => {
                                 .every(ma => (ma.ticketsSold + ma.ticketsReturned) === activity.totalTicketsPerMember);
 
                             return (
-                                <Reorder.Item
+                                <motion.button
+                                    type="button"
                                     key={activity.id}
-                                    value={activity}
                                     onClick={() => setSelectedActivityId(activity.id)}
                                     whileHover={{ scale: 1.02 }}
                                     whileTap={{ scale: 0.98 }}
-                                    whileDrag={{
-                                        scale: 1.05,
-                                        boxShadow: "0px 5px 15px rgba(0,0,0,0.15)",
-                                        cursor: "grabbing"
-                                    }}
                                     transition={{ duration: 0.2 }}
                                     className={clsx(
-                                        "flex-shrink-0 px-6 py-4 rounded-2xl border transition-colors duration-200 text-left min-w-[240px] cursor-grab active:cursor-grabbing",
+                                        "flex-shrink-0 px-6 py-4 rounded-2xl border transition-colors duration-200 text-left min-w-[240px] cursor-pointer",
                                         selectedActivity?.id === activity.id
                                             ? "border-purple-500 bg-purple-600 text-white shadow-lg shadow-purple-500/30"
                                             : "border-slate-200 bg-white text-slate-600 hover:border-purple-300 hover:shadow-md"
@@ -305,10 +292,10 @@ const Activities: React.FC = () => {
                                             </div>
                                         </div>
                                     </div>
-                                </Reorder.Item>
+                                </motion.button>
                             )
                         })}
-                    </Reorder.Group>
+                    </div>
 
                     <AnimatePresence mode="wait">
                         <motion.div
