@@ -11,6 +11,10 @@ const getTodayString = () => {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
+const toLocalInputDate = (d: Date) => {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
 const Loans: React.FC = () => {
     const { loans, members, addLoan, updateLoan, deleteLoan, addLoanPayment, updateLoanPayment, deleteLoanPayment, currentUser } = useBanquito();
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -22,7 +26,9 @@ const Loans: React.FC = () => {
     const [editingPaymentType, setEditingPaymentType] = useState<'principal' | 'interest' | null>(null);
     const [selectedLoanId, setSelectedLoanId] = useState<string | null>(null);
     const [historyModalOpen, setHistoryModalOpen] = useState(false);
-    const [selectedLoanHistory, setSelectedLoanHistory] = useState<typeof loans[0] | null>(null);
+    const [selectedLoanHistoryId, setSelectedLoanHistoryId] = useState<string | null>(null);
+    const [historyFilter, setHistoryFilter] = useState<'all' | 'payments'>('all');
+    const selectedLoanHistory = selectedLoanHistoryId ? loans.find(l => l.id === selectedLoanHistoryId) || null : null;
 
     const initialFormState = {
         borrowerType: 'member' as 'member' | 'external',
@@ -43,7 +49,13 @@ const Loans: React.FC = () => {
     const [loanFilter, setLoanFilter] = useState<'all' | 'pending' | 'paid' | 'due-soon'>('all');
     const [socioViewMode, setSocioViewMode] = useState<'my-loans' | 'all-loans'>('my-loans'); // For socio users
     const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
-    const [paymentToDelete, setPaymentToDelete] = useState<{ loanId: string; paymentId: string; amount: number } | null>(null);
+    const [paymentToDelete, setPaymentToDelete] = useState<{
+        loanId: string;
+        paymentId: string;
+        amount: number;
+        paymentType?: 'principal' | 'interest';
+        dateLabel?: string;
+    } | null>(null);
     const [deleteLoanConfirmOpen, setDeleteLoanConfirmOpen] = useState(false);
     const [loanToDelete, setLoanToDelete] = useState<{ loanId: string; borrowerName: string; amount: number } | null>(null);
 
@@ -90,8 +102,9 @@ const Loans: React.FC = () => {
         const endDateIso = toIsoDate(formData.endDate);
 
         if (isEditMode && editingLoanId) {
-            // Update existing loan
-            updateLoan(editingLoanId, {
+            // Update existing loan and recalculate status in case amount/interest/dates changed
+            const existingLoan = loans.find(l => l.id === editingLoanId);
+            const updatedFields = {
                 borrowerType: formData.borrowerType,
                 memberId: formData.borrowerType === 'member' ? formData.memberId : undefined,
                 actionAlias: formData.borrowerType === 'member' ? formData.actionAlias : undefined,
@@ -100,6 +113,14 @@ const Loans: React.FC = () => {
                 interestRate: Number(formData.interestRate),
                 startDate: startDateIso,
                 endDate: endDateIso
+            };
+            const recalculatedStatus = existingLoan
+                ? (calculateTotalDue({ ...existingLoan, ...updatedFields }).remaining <= 0.01 ? 'paid' : 'active')
+                : 'active';
+
+            updateLoan(editingLoanId, {
+                ...updatedFields,
+                status: recalculatedStatus
             });
         } else {
             // Create new loan
@@ -120,7 +141,7 @@ const Loans: React.FC = () => {
             });
         }
         setIsModalOpen(false);
-        setFormData(initialFormState);
+        resetForm();
     };
 
     const resetForm = () => {
@@ -182,21 +203,19 @@ const Loans: React.FC = () => {
             dateToSave = new Date(paymentDate + 'T00:00:00').toISOString();
         }
 
-        // Register principal payment if amount > 0
-        if (paymentPrincipalAmount > 0) {
-            if (isEditingPayment && editingPaymentId) {
-                updateLoanPayment(selectedLoanId, editingPaymentId, paymentPrincipalAmount, 'principal', dateToSave);
-            } else {
+        if (isEditingPayment && editingPaymentId && editingPaymentType) {
+            const editedAmount = editingPaymentType === 'principal' ? paymentPrincipalAmount : paymentInterestAmount;
+            if (editedAmount > 0) {
+                updateLoanPayment(selectedLoanId, editingPaymentId, editedAmount, editingPaymentType, dateToSave);
+            }
+        } else {
+            // Register principal payment if amount > 0
+            if (paymentPrincipalAmount > 0) {
                 addLoanPayment(selectedLoanId, paymentPrincipalAmount, 'principal', dateToSave);
             }
-        }
 
-        // Register interest payment if amount > 0
-        if (paymentInterestAmount > 0) {
-            if (isEditingPayment && editingPaymentId) {
-                // For editing, we only update one payment at a time
-                // This logic might need adjustment based on your requirements
-            } else {
+            // Register interest payment if amount > 0
+            if (paymentInterestAmount > 0) {
                 addLoanPayment(selectedLoanId, paymentInterestAmount, 'interest', dateToSave);
             }
         }
@@ -207,13 +226,30 @@ const Loans: React.FC = () => {
         setPaymentDate(getTodayString());
         setIsEditingPayment(false);
         setEditingPaymentId(null);
+        setEditingPaymentType(null);
         setSelectedLoanId(null);
     };
 
     const openPaymentModal = (loanId: string) => {
+        setIsEditingPayment(false);
+        setEditingPaymentId(null);
+        setEditingPaymentType(null);
+        setPaymentPrincipalAmount(0);
+        setPaymentInterestAmount(0);
         setSelectedLoanId(loanId);
         setPaymentDate(getTodayString());
         setPaymentModalOpen(true);
+    };
+
+    const closePaymentModal = () => {
+        setPaymentModalOpen(false);
+        setPaymentPrincipalAmount(0);
+        setPaymentInterestAmount(0);
+        setPaymentDate(getTodayString());
+        setIsEditingPayment(false);
+        setEditingPaymentId(null);
+        setEditingPaymentType(null);
+        setSelectedLoanId(null);
     };
 
     /*
@@ -257,7 +293,8 @@ const Loans: React.FC = () => {
     };
 
     const openHistoryModal = (loan: typeof loans[0]) => {
-        setSelectedLoanHistory(loan);
+        setSelectedLoanHistoryId(loan.id);
+        setHistoryFilter('all');
         setHistoryModalOpen(true);
     };
 
@@ -503,10 +540,16 @@ const Loans: React.FC = () => {
                                                         <Clock size={10} className="mr-1" />
                                                         Inicio: {new Date(loan.startDate).toLocaleDateString()}
                                                     </p>
-                                                    <p className={`text-[10px] flex items-center font-medium ${isOverdue ? 'text-red-500' : 'text-slate-500'}`}>
+                                                    <p className={`text-[10px] flex items-center font-medium ${isOverdue ? 'text-red-500 font-semibold' : 'text-slate-500'}`}>
                                                         <Clock size={10} className="mr-1" />
-                                                        Vence: {nextDueDate.toLocaleDateString()}
+                                                        Vence: {originalDueDate.toLocaleDateString()}
                                                     </p>
+                                                    {calculations.monthsOverdue > 0 && (
+                                                        <p className="text-[10px] flex items-center font-semibold text-red-600">
+                                                            <AlertTriangle size={10} className="mr-1" />
+                                                            Corte mora: {nextDueDate.toLocaleDateString()}
+                                                        </p>
+                                                    )}
                                                 </div>
                                             </div>
                                             <span className={`px-2 py-1 rounded text-[10px] font-bold uppercase tracking-wider ${Math.abs(calculations.totalPaid - calculations.totalDue) < 0.1 || calculations.totalPaid >= calculations.totalDue
@@ -532,6 +575,18 @@ const Loans: React.FC = () => {
                                                     +${calculations.baseInterest.toFixed(2)}
                                                 </span>
                                             </div>
+
+                                            {calculations.overdueInterest > 0 && (
+                                                <div className="flex justify-between text-xs items-center px-1.5">
+                                                    <span className="text-red-600 flex items-center font-medium">
+                                                        <AlertTriangle size={11} className="mr-1" />
+                                                        Mora ({calculations.monthsOverdue} {calculations.monthsOverdue === 1 ? 'mes' : 'meses'})
+                                                    </span>
+                                                    <span className="font-bold text-red-700 text-xs py-0.5 px-1 bg-red-50 rounded">
+                                                        +${calculations.overdueInterest.toFixed(2)}
+                                                    </span>
+                                                </div>
+                                            )}
 
                                             <div className="pt-2 border-t border-slate-100">
                                                 <div className="flex justify-between items-end mb-1.5">
@@ -776,15 +831,7 @@ const Loans: React.FC = () => {
             {/* Payment Modal */}
             <Modal
                 isOpen={paymentModalOpen}
-                onClose={() => {
-                    setPaymentModalOpen(false);
-                    setPaymentPrincipalAmount(0);
-                    setPaymentInterestAmount(0);
-                    setPaymentDate(getTodayString());
-                    setIsEditingPayment(false);
-                    setEditingPaymentId(null);
-                    setEditingPaymentType(null);
-                }}
+                onClose={closePaymentModal}
                 title={isEditingPayment ? `Editar Abono (${editingPaymentType === 'principal' ? 'Capital' : 'Interés'})` : "Registrar Abono"}
                 zIndex="z-[60]"
             >
@@ -876,7 +923,7 @@ const Loans: React.FC = () => {
                     )}
 
                     <div className="flex justify-end space-x-3 pt-4">
-                        <Button type="button" variant="ghost" onClick={() => setPaymentModalOpen(false)}>
+                        <Button type="button" variant="ghost" onClick={closePaymentModal}>
                             Cancelar
                         </Button>
                         <Button
@@ -898,17 +945,25 @@ const Loans: React.FC = () => {
                     setPaymentToDelete(null);
                 }}
                 title=""
+                zIndex="z-[60]"
             >
                 <div className="text-center py-4">
                     <div className="mx-auto w-16 h-16 rounded-full bg-red-100 flex items-center justify-center mb-4">
                         <AlertTriangle className="text-red-600" size={32} />
                     </div>
                     <h3 className="text-xl font-bold text-slate-900 mb-2">¿Eliminar este pago?</h3>
-                    <p className="text-slate-600 mb-1">Esta acción no se puede deshacer.</p>
+                    <p className="text-slate-600 mb-1">Esta acción no se puede deshacer y recalculará el saldo del préstamo.</p>
                     {paymentToDelete && (
-                        <div className="mt-4 p-4 bg-slate-50 rounded-xl">
-                            <p className="text-sm text-slate-500">Monto del pago</p>
+                        <div className="mt-4 p-4 bg-slate-50 rounded-xl space-y-1">
+                            {paymentToDelete.paymentType && (
+                                <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${paymentToDelete.paymentType === 'principal' ? 'bg-blue-100 text-blue-700' : 'bg-purple-100 text-purple-700'}`}>
+                                    {paymentToDelete.paymentType === 'principal' ? 'Abono a Capital' : 'Abono a Interés'}
+                                </span>
+                            )}
                             <p className="text-2xl font-bold text-slate-900">${paymentToDelete.amount.toFixed(2)}</p>
+                            {paymentToDelete.dateLabel && (
+                                <p className="text-xs text-slate-500">Registrado el {paymentToDelete.dateLabel}</p>
+                            )}
                         </div>
                     )}
                     <div className="flex gap-3 mt-6">
@@ -986,7 +1041,7 @@ const Loans: React.FC = () => {
                 isOpen={historyModalOpen}
                 onClose={() => {
                     setHistoryModalOpen(false);
-                    setSelectedLoanHistory(null);
+                    setSelectedLoanHistoryId(null);
                 }}
                 title="Historial de Pagos"
                 maxWidth="max-w-2xl"
@@ -998,6 +1053,13 @@ const Loans: React.FC = () => {
                     const originalDueDate = new Date(selectedLoanHistory.endDate);
                     const isOverdue = new Date() > originalDueDate && selectedLoanHistory.status !== 'paid';
                     const calculations = calculateTotalDue(selectedLoanHistory);
+
+                    const totalPrincipalPaid = selectedLoanHistory.payments
+                        .filter(p => p.paymentType === 'principal')
+                        .reduce((a, p) => a + p.amount, 0);
+                    const totalInterestPaid = selectedLoanHistory.payments
+                        .filter(p => p.paymentType === 'interest')
+                        .reduce((a, p) => a + p.amount, 0);
 
                     // La próxima fecha de corte avanza 1 mes por cada mes de mora generado
                     const nextDueDate = new Date(selectedLoanHistory.endDate);
@@ -1022,7 +1084,16 @@ const Loans: React.FC = () => {
                                                 <p className="text-sm font-bold text-indigo-600 mt-0.5">{selectedLoanHistory.actionAlias}</p>
                                             )}
                                         </div>
-                                        <div className="text-right">
+                                        <div className="flex items-center gap-2">
+                                            {currentUser?.role !== 'socio' && calculations.remaining > 0.01 && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => openPaymentModal(selectedLoanHistory.id)}
+                                                    className="px-3 py-1 rounded-lg text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 transition-colors shadow-sm"
+                                                >
+                                                    + Abonar
+                                                </button>
+                                            )}
                                             <span className={`px-2.5 py-1 rounded-lg text-xs font-bold uppercase tracking-wide border shadow-sm ${calculations.remaining <= 0.01 ? 'bg-emerald-50 text-emerald-700 border-emerald-100' :
                                                 isOverdue ? 'bg-red-50 text-red-700 border-red-100' :
                                                     'bg-blue-50 text-blue-700 border-blue-100'
@@ -1041,25 +1112,36 @@ const Loans: React.FC = () => {
                                             <p className="text-[10px] text-slate-400 uppercase font-bold tracking-wider mb-1">Total a Pagar</p>
                                             <p className="text-lg font-black text-slate-900 mb-2">${calculations.remaining.toFixed(2)}</p>
                                             <div className="flex justify-between text-[10px] font-semibold text-emerald-600 bg-emerald-50 rounded-lg px-2 py-1">
-                                                <span>Capital: ${Math.max(0, calculations.principal - selectedLoanHistory.payments.filter(p => p.paymentType === 'principal').reduce((a, p) => a + p.amount, 0)).toFixed(2)}</span>
-                                                <span>Interés: ${Math.max(0, calculations.totalInterest - selectedLoanHistory.payments.filter(p => p.paymentType === 'interest').reduce((a, p) => a + p.amount, 0)).toFixed(2)}</span>
+                                                <span>Capital: ${Math.max(0, calculations.principal - totalPrincipalPaid).toFixed(2)}</span>
+                                                <span>Interés: ${Math.max(0, calculations.totalInterest - totalInterestPaid).toFixed(2)}</span>
                                             </div>
                                         </div>
                                     </div>
 
                                     {/* Dates */}
-                                    <div className="flex gap-4 text-xs text-slate-500 font-medium bg-white/50 p-2 rounded-lg inline-flex">
+                                    <div className="flex flex-wrap gap-3 text-xs text-slate-500 font-medium bg-white/70 p-2.5 rounded-lg">
                                         <div className="flex items-center gap-1.5">
                                             <Clock size={12} className="text-slate-400" />
                                             <span>Inicio: {new Date(selectedLoanHistory.startDate).toLocaleDateString()}</span>
                                         </div>
-                                        <div className="w-px h-4 bg-slate-300"></div>
+                                        <div className="w-px h-4 bg-slate-300 hidden sm:block"></div>
                                         <div className="flex items-center gap-1.5">
                                             <Clock size={12} className={isOverdue ? "text-red-500" : "text-slate-400"} />
                                             <span className={isOverdue ? "text-red-600 font-bold" : ""}>
-                                                Vence: {nextDueDate.toLocaleDateString()}
+                                                Vence: {originalDueDate.toLocaleDateString()}
                                             </span>
                                         </div>
+                                        {calculations.monthsOverdue > 0 && (
+                                            <>
+                                                <div className="w-px h-4 bg-slate-300 hidden sm:block"></div>
+                                                <div className="flex items-center gap-1.5 text-red-600 font-bold">
+                                                    <AlertTriangle size={12} />
+                                                    <span>
+                                                        Próx. corte mora ({calculations.monthsOverdue} {calculations.monthsOverdue === 1 ? 'mes' : 'meses'}): {nextDueDate.toLocaleDateString()}
+                                                    </span>
+                                                </div>
+                                            </>
+                                        )}
                                     </div>
 
                                     {/* Progress Bar */}
@@ -1091,7 +1173,7 @@ const Loans: React.FC = () => {
                                     <TrendingUp size={14} />
                                     Detalle Financiero
                                 </h4>
-                                <div className="bg-white border boundary-slate-100 rounded-xl overflow-hidden divide-y divide-slate-50">
+                                <div className="bg-white border border-slate-100 rounded-xl overflow-hidden divide-y divide-slate-50">
                                     {/* Base Interest */}
                                     <div className="p-3 flex justify-between items-center hover:bg-slate-50 transition-colors">
                                         <div className="flex items-center gap-3">
@@ -1100,12 +1182,12 @@ const Loans: React.FC = () => {
                                             </div>
                                             <div>
                                                 <p className="text-sm font-bold text-slate-700">Interés Base</p>
-                                                <p className="text-[10px] text-slate-400">Tasa fija del {selectedLoanHistory.interestRate}%</p>
+                                                <p className="text-[10px] text-slate-400">Tasa fija del {selectedLoanHistory.interestRate}% sobre ${selectedLoanHistory.amount.toFixed(2)}</p>
                                             </div>
                                         </div>
                                         <div className="text-right">
                                             <p className="font-bold text-slate-900">+${calculations.baseInterest.toFixed(2)}</p>
-                                            <p className="text-[10px] text-emerald-600 font-bold mt-0.5">Total ${(selectedLoanHistory.amount + calculations.baseInterest).toFixed(2)}</p>
+                                            <p className="text-[10px] text-slate-500 font-medium mt-0.5">Capital + interés base: ${(selectedLoanHistory.amount + calculations.baseInterest).toFixed(2)}</p>
                                         </div>
                                     </div>
 
@@ -1120,47 +1202,86 @@ const Loans: React.FC = () => {
                                                     <div>
                                                         <p className="text-sm font-bold text-red-700">Mora Mes {idx + 1}</p>
                                                         <p className="text-[10px] text-red-500">
-                                                            Calculado el {new Date(item.date).toLocaleDateString()}
+                                                            Corte el {new Date(item.date).toLocaleDateString()}
                                                         </p>
                                                     </div>
                                                 </div>
                                                 <div className="text-right">
                                                     <p className="font-bold text-red-700">+${item.interest.toFixed(2)}</p>
-                                                    <p className="text-[9px] text-red-400">sobre ${item.principal.toFixed(2)} pendientes</p>
-                                                    <p className="text-[10px] text-emerald-600 font-bold mt-0.5">Total ${(item.principal + item.interest).toFixed(2)}</p>
+                                                    <p className="text-[10px] text-red-500">sobre ${item.principal.toFixed(2)} de capital pendiente</p>
+                                                    <p className="text-[10px] text-slate-500 font-medium mt-0.5">Subtotal corte: ${(item.principal + item.interest).toFixed(2)}</p>
                                                 </div>
                                             </div>
                                         ))
                                     ) : null}
 
-
                                     {/* Total Footer */}
                                     <div className="p-3 bg-slate-50 flex justify-between items-center">
-                                        <p className="text-xs font-bold text-slate-500 uppercase">Total Intereses</p>
+                                        <p className="text-xs font-bold text-slate-500 uppercase">Total Intereses Generados</p>
                                         <p className="text-sm font-black text-slate-800">${(calculations.baseInterest + calculations.overdueInterest).toFixed(2)}</p>
                                     </div>
                                 </div>
                             </div>
 
+                            {/* Payments Summary Strip */}
+                            <div className="grid grid-cols-3 gap-2">
+                                <div className="bg-blue-50/70 border border-blue-100 rounded-xl p-2.5 text-center">
+                                    <p className="text-[10px] font-bold text-blue-600 uppercase">Capital Pagado</p>
+                                    <p className="text-sm font-black text-blue-900">${totalPrincipalPaid.toFixed(2)}</p>
+                                </div>
+                                <div className="bg-purple-50/70 border border-purple-100 rounded-xl p-2.5 text-center">
+                                    <p className="text-[10px] font-bold text-purple-600 uppercase">Interés Pagado</p>
+                                    <p className="text-sm font-black text-purple-900">${totalInterestPaid.toFixed(2)}</p>
+                                </div>
+                                <div className="bg-emerald-50/70 border border-emerald-100 rounded-xl p-2.5 text-center">
+                                    <p className="text-[10px] font-bold text-emerald-600 uppercase">Total Abonado</p>
+                                    <p className="text-sm font-black text-emerald-900">${calculations.totalPaid.toFixed(2)}</p>
+                                </div>
+                            </div>
+
                             {/* Consolidated Transaction History */}
-                            <div className="mt-6">
-                                <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3 px-1">Historial de Pagos y Abonos</h4>
+                            <div className="mt-4">
+                                <div className="flex flex-wrap items-center justify-between gap-2 mb-3 px-1">
+                                    <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider">Historial de Movimientos</h4>
+                                    <div className="inline-flex bg-slate-100 p-0.5 rounded-lg text-[11px] font-semibold">
+                                        <button
+                                            type="button"
+                                            onClick={() => setHistoryFilter('all')}
+                                            className={`px-2.5 py-1 rounded-md transition-colors ${historyFilter === 'all' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                                        >
+                                            Todo ({selectedLoanHistory.payments.length + calculations.breakdown.length + 1})
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setHistoryFilter('payments')}
+                                            className={`px-2.5 py-1 rounded-md transition-colors ${historyFilter === 'payments' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                                        >
+                                            Solo abonos ({selectedLoanHistory.payments.length})
+                                        </button>
+                                    </div>
+                                </div>
                                 <div className="max-h-[50vh] overflow-y-auto pr-1 space-y-2">
                                     {(() => {
-                                        let runningBalance = selectedLoanHistory.amount + calculations.baseInterest;
+                                        const initialBalance = selectedLoanHistory.amount + calculations.baseInterest;
+                                        let runningBalance = initialBalance;
                                         const rawTransactions = [
                                             ...selectedLoanHistory.payments.map(p => ({
                                                 ...p,
-                                                type: 'payment',
+                                                type: 'payment' as const,
                                                 dateObj: new Date(p.date),
+                                                principalInCutoff: 0,
+                                                monthIndex: 0
                                             })),
-                                            ...(calculations.breakdown || []).map((b: any) => ({
-                                                id: `int-${new Date(b.date).getTime()}`,
-                                                type: 'charge',
-                                                paymentType: 'interest_charge',
+                                            ...(calculations.breakdown || []).map((b, idx) => ({
+                                                id: `int-${idx}-${new Date(b.date).getTime()}`,
+                                                loanId: selectedLoanHistory.id,
+                                                type: 'charge' as const,
+                                                paymentType: 'interest_charge' as const,
                                                 amount: b.interest,
-                                                date: b.date,
-                                                dateObj: new Date(b.date)
+                                                date: b.date.toISOString(),
+                                                dateObj: new Date(b.date),
+                                                principalInCutoff: b.principal,
+                                                monthIndex: idx + 1
                                             }))
                                         ].sort((a, b) => a.dateObj.getTime() - b.dateObj.getTime());
 
@@ -1173,9 +1294,22 @@ const Loans: React.FC = () => {
                                             return { ...t, postBalance: Math.max(0, runningBalance) };
                                         });
 
-                                        const displayTransactions = transactionsWithBalance
-                                            .filter(t => t.type === 'payment')
-                                            .reverse();
+                                        const initialEvent = {
+                                            id: `loan-start-${selectedLoanHistory.id}`,
+                                            loanId: selectedLoanHistory.id,
+                                            type: 'initial' as const,
+                                            paymentType: 'initial' as const,
+                                            amount: initialBalance,
+                                            date: selectedLoanHistory.startDate,
+                                            dateObj: new Date(selectedLoanHistory.startDate),
+                                            principalInCutoff: selectedLoanHistory.amount,
+                                            monthIndex: 0,
+                                            postBalance: initialBalance
+                                        };
+
+                                        const displayTransactions = historyFilter === 'payments'
+                                            ? transactionsWithBalance.filter(t => t.type === 'payment').reverse()
+                                            : [initialEvent, ...transactionsWithBalance].reverse();
 
                                         if (displayTransactions.length === 0) {
                                             return (
@@ -1185,77 +1319,141 @@ const Loans: React.FC = () => {
                                             );
                                         }
 
-                                        return displayTransactions.map((item) => (
-                                            <div key={item.id} className="flex justify-between items-center p-3 border rounded-xl transition-all group bg-white border-slate-100 hover:border-slate-200 hover:shadow-sm">
-                                                <div className="flex items-center gap-3">
-                                                    <div className={`w-8 h-8 rounded-full flex items-center justify-center border ${item.paymentType === 'principal' ? 'bg-blue-50 text-blue-600 border-blue-100' : 'bg-purple-50 text-purple-600 border-purple-100'}`}>
-                                                        <DollarSign size={14} strokeWidth={2.5} />
-                                                    </div>
-                                                    <div>
-                                                        <p className="font-bold text-sm text-slate-800">
-                                                            ${item.amount.toFixed(2)}
-                                                        </p>
-                                                        <div className="flex items-center gap-2">
-                                                            <span className={`text-[9px] font-bold px-1.5 py-px rounded-md uppercase tracking-wide ${item.paymentType === 'principal' ? 'bg-blue-100 text-blue-700' : 'bg-purple-100 text-purple-700'}`}>
-                                                                {item.paymentType === 'principal' ? 'Abono Capital' : 'Abono Interés'}
-                                                            </span>
-                                                            <span className="text-[10px] text-slate-400">
-                                                                {item.dateObj.toLocaleDateString()}
-                                                            </span>
+                                        return displayTransactions.map((item) => {
+                                            if (item.type === 'initial') {
+                                                return (
+                                                    <div key={item.id} className="flex justify-between items-center p-3 border rounded-xl bg-slate-50/80 border-slate-200/80">
+                                                        <div className="flex items-center gap-3">
+                                                            <div className="w-8 h-8 rounded-full flex items-center justify-center border bg-slate-100 text-slate-600 border-slate-200">
+                                                                <Clock size={14} />
+                                                            </div>
+                                                            <div>
+                                                                <p className="font-bold text-sm text-slate-800">
+                                                                    Préstamo inicial + interés base
+                                                                </p>
+                                                                <div className="flex items-center gap-2">
+                                                                    <span className="text-[9px] font-bold px-1.5 py-px rounded-md uppercase tracking-wide bg-slate-200 text-slate-700">
+                                                                        ${selectedLoanHistory.amount.toFixed(2)} + ${calculations.baseInterest.toFixed(2)}
+                                                                    </span>
+                                                                    <span className="text-[10px] text-slate-400">
+                                                                        {item.dateObj.toLocaleDateString()}
+                                                                    </span>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                        <div className="text-right">
+                                                            <p className="text-[10px] text-slate-400 font-medium uppercase tracking-wider">Saldo inicial</p>
+                                                            <p className="font-bold text-slate-700 text-sm">${item.postBalance.toFixed(2)}</p>
                                                         </div>
                                                     </div>
-                                                </div>
+                                                );
+                                            }
 
-                                                <div className="flex items-center gap-4">
-                                                    <div className="text-right">
-                                                        <p className="text-[10px] text-slate-400 font-medium uppercase tracking-wider">Restante</p>
-                                                        <p className="font-bold text-slate-600 text-sm">${item.postBalance.toFixed(2)}</p>
+                                            if (item.type === 'charge') {
+                                                return (
+                                                    <div key={item.id} className="flex justify-between items-center p-3 border rounded-xl bg-red-50/40 border-red-100">
+                                                        <div className="flex items-center gap-3">
+                                                            <div className="w-8 h-8 rounded-full flex items-center justify-center border bg-red-100 text-red-600 border-red-200">
+                                                                <AlertTriangle size={14} />
+                                                            </div>
+                                                            <div>
+                                                                <p className="font-bold text-sm text-red-700">
+                                                                    +${item.amount.toFixed(2)}
+                                                                </p>
+                                                                <div className="flex items-center gap-2">
+                                                                    <span className="text-[9px] font-bold px-1.5 py-px rounded-md uppercase tracking-wide bg-red-100 text-red-700">
+                                                                        Cargo Mora Mes {item.monthIndex}
+                                                                    </span>
+                                                                    <span className="text-[10px] text-red-500">
+                                                                        {item.dateObj.toLocaleDateString()}
+                                                                    </span>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                        <div className="text-right">
+                                                            <p className="text-[10px] text-red-400 font-medium uppercase tracking-wider">Nuevo saldo</p>
+                                                            <p className="font-bold text-red-700 text-sm">${item.postBalance.toFixed(2)}</p>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            }
+
+                                            return (
+                                                <div key={item.id} className="flex justify-between items-center p-3 border rounded-xl transition-all group bg-white border-slate-100 hover:border-slate-200 hover:shadow-sm">
+                                                    <div className="flex items-center gap-3">
+                                                        <div className={`w-8 h-8 rounded-full flex items-center justify-center border ${item.paymentType === 'principal' ? 'bg-blue-50 text-blue-600 border-blue-100' : 'bg-purple-50 text-purple-600 border-purple-100'}`}>
+                                                            <DollarSign size={14} strokeWidth={2.5} />
+                                                        </div>
+                                                        <div>
+                                                            <p className="font-bold text-sm text-slate-800">
+                                                                -${item.amount.toFixed(2)}
+                                                            </p>
+                                                            <div className="flex items-center gap-2">
+                                                                <span className={`text-[9px] font-bold px-1.5 py-px rounded-md uppercase tracking-wide ${item.paymentType === 'principal' ? 'bg-blue-100 text-blue-700' : 'bg-purple-100 text-purple-700'}`}>
+                                                                    {item.paymentType === 'principal' ? 'Abono Capital' : 'Abono Interés'}
+                                                                </span>
+                                                                <span className="text-[10px] text-slate-400">
+                                                                    {item.dateObj.toLocaleDateString()}
+                                                                </span>
+                                                            </div>
+                                                        </div>
                                                     </div>
 
-                                                    {currentUser?.role !== 'socio' && (
-                                                        <div className="flex items-center gap-1 transition-opacity bg-white shadow-sm border border-slate-100 rounded-lg p-0.5">
-                                                            <button
-                                                                onClick={() => {
-                                                                    setSelectedLoanId(selectedLoanHistory.id);
-                                                                    setEditingPaymentId(item.id);
-                                                                    setEditingPaymentType(item.paymentType as 'principal' | 'interest' | null);
-                                                                    if (item.paymentType === 'principal') {
-                                                                        setPaymentPrincipalAmount(item.amount);
-                                                                        setPaymentInterestAmount(0);
-                                                                    } else {
-                                                                        setPaymentPrincipalAmount(0);
-                                                                        setPaymentInterestAmount(item.amount);
-                                                                    }
-                                                                    setPaymentDate(item.dateObj.toISOString().split('T')[0]);
-                                                                    setIsEditingPayment(true);
-                                                                    setPaymentModalOpen(true);
-                                                                }}
-                                                                className="p-1.5 text-slate-300 group-hover:text-blue-500 hover:!text-blue-700 hover:bg-blue-50 rounded-md transition-colors"
-                                                                title="Editar pago"
-                                                            >
-                                                                <Edit2 size={14} />
-                                                            </button>
-                                                            <div className="w-px h-3 bg-slate-200" />
-                                                            <button
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    setPaymentToDelete({
-                                                                        loanId: selectedLoanHistory.id,
-                                                                        paymentId: item.id,
-                                                                        amount: item.amount
-                                                                    });
-                                                                    setDeleteConfirmOpen(true);
-                                                                }}
-                                                                className="p-1.5 text-slate-300 group-hover:text-red-500 hover:!text-red-700 hover:bg-red-50 rounded-md transition-colors"
-                                                                title="Eliminar pago"
-                                                            >
-                                                                <Trash2 size={14} />
-                                                            </button>
+                                                    <div className="flex items-center gap-3 sm:gap-4">
+                                                        <div className="text-right">
+                                                            <p className="text-[10px] text-slate-400 font-medium uppercase tracking-wider">Restante</p>
+                                                            <p className="font-bold text-slate-600 text-sm">${item.postBalance.toFixed(2)}</p>
                                                         </div>
-                                                    )}
+
+                                                        {currentUser?.role !== 'socio' && (
+                                                            <div className="flex items-center gap-1 bg-white shadow-sm border border-slate-100 rounded-lg p-0.5">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        setSelectedLoanId(selectedLoanHistory.id);
+                                                                        setEditingPaymentId(item.id);
+                                                                        setEditingPaymentType(item.paymentType as 'principal' | 'interest' | null);
+                                                                        if (item.paymentType === 'principal') {
+                                                                            setPaymentPrincipalAmount(item.amount);
+                                                                            setPaymentInterestAmount(0);
+                                                                        } else {
+                                                                            setPaymentPrincipalAmount(0);
+                                                                            setPaymentInterestAmount(item.amount);
+                                                                        }
+                                                                        setPaymentDate(toLocalInputDate(item.dateObj));
+                                                                        setIsEditingPayment(true);
+                                                                        setPaymentModalOpen(true);
+                                                                    }}
+                                                                    className="p-1.5 text-blue-500 hover:text-blue-700 hover:bg-blue-50 rounded-md transition-colors"
+                                                                    title="Editar pago"
+                                                                >
+                                                                    <Edit2 size={14} />
+                                                                </button>
+                                                                <div className="w-px h-3 bg-slate-200" />
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        setPaymentToDelete({
+                                                                            loanId: selectedLoanHistory.id,
+                                                                            paymentId: item.id,
+                                                                            amount: item.amount,
+                                                                            paymentType: item.paymentType as 'principal' | 'interest',
+                                                                            dateLabel: item.dateObj.toLocaleDateString()
+                                                                        });
+                                                                        setDeleteConfirmOpen(true);
+                                                                    }}
+                                                                    className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-md transition-colors"
+                                                                    title="Eliminar pago"
+                                                                >
+                                                                    <Trash2 size={14} />
+                                                                </button>
+                                                            </div>
+                                                        )}
+                                                    </div>
                                                 </div>
-                                            </div>
-                                        ));
+                                            );
+                                        });
                                     })()}
                                 </div>
                             </div>
