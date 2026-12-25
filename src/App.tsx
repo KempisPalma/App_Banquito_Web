@@ -11,6 +11,7 @@ import Activities from './pages/Activities';
 import Loans from './pages/Loans';
 import AdminUsers from './pages/AdminUsers';
 import GeneralReport from './pages/GeneralReport';
+import Expenses from './pages/Expenses';
 import MemberRegister from './pages/MemberRegister';
 import ErrorBoundary from './components/ErrorBoundary';
 
@@ -54,6 +55,13 @@ function App() {
               <ProtectedRoute>
                 <Layout>
                   <Loans />
+                </Layout>
+              </ProtectedRoute>
+            } />
+            <Route path="/expenses" element={
+              <ProtectedRoute>
+                <Layout>
+                  <Expenses />
                 </Layout>
               </ProtectedRoute>
             } />

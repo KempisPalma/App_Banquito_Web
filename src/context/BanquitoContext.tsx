@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import type { Member, WeeklyPayment, MonthlyFee, Activity, MemberActivity, Loan, User } from '../types';
+import type { Member, WeeklyPayment, MonthlyFee, Activity, MemberActivity, Loan, User, Expense } from '../types';
 
 const API_BASE = '/api';
 
@@ -10,6 +10,7 @@ interface BanquitoContextType {
     activities: Activity[];
     memberActivities: MemberActivity[];
     loans: Loan[];
+    expenses: Expense[];
     isLoading: boolean;
 
     // Auth State
@@ -43,9 +44,13 @@ interface BanquitoContextType {
     updateLoanPayment: (loanId: string, paymentId: string, amount: number, paymentType: 'principal' | 'interest', date?: string) => Promise<void>;
     deleteLoanPayment: (loanId: string, paymentId: string) => Promise<void>;
 
+    addExpense: (expense: Omit<Expense, 'id'>) => Promise<{ success: boolean; error?: string }>;
+    updateExpense: (id: string, data: Partial<Expense>) => Promise<{ success: boolean; error?: string }>;
+    deleteExpense: (id: string) => Promise<{ success: boolean; error?: string }>;
+
     // Data handling
     migrateData: () => Promise<void>;
-    importBackup: (data: any) => Promise<boolean>;
+    importBackup: (data: unknown) => Promise<{ success: boolean; error?: string }>;
 }
 
 const BanquitoContext = createContext<BanquitoContextType | undefined>(undefined);
@@ -57,6 +62,7 @@ export const BanquitoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const [activities, setActivities] = useState<Activity[]>([]);
     const [memberActivities, setMemberActivities] = useState<MemberActivity[]>([]);
     const [loans, setLoans] = useState<Loan[]>([]);
+    const [expenses, setExpenses] = useState<Expense[]>([]);
     const [users, setUsers] = useState<User[]>([]);
     const [currentUser, setCurrentUser] = useState<User | null>(() => {
         try {
@@ -133,6 +139,7 @@ export const BanquitoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 setMemberActivities(data.memberActivities || []);
                 setLoans(data.loans || []);
                 setUsers(data.users || []);
+                setExpenses(data.expenses || []);
                 return;
             }
 
@@ -144,10 +151,11 @@ export const BanquitoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 fetch(`${API_BASE}/activities`, { cache: 'no-store' }),
                 fetch(`${API_BASE}/member-activities`, { cache: 'no-store' }),
                 fetch(`${API_BASE}/loans`, { cache: 'no-store' }),
-                fetch(`${API_BASE}/users`, { cache: 'no-store' })
+                fetch(`${API_BASE}/users`, { cache: 'no-store' }),
+                fetch(`${API_BASE}/expenses`, { cache: 'no-store' })
             ]);
 
-            const [membersData, weeklyData, monthlyData, activitiesData, memberActData, loansData, usersData] =
+            const [membersData, weeklyData, monthlyData, activitiesData, memberActData, loansData, usersData, expensesData] =
                 await Promise.all(responses.map(r => (r.ok ? r.json() : Promise.resolve(null))));
 
             if (membersData) setMembers(membersData);
@@ -157,6 +165,7 @@ export const BanquitoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             if (memberActData) setMemberActivities(memberActData);
             if (loansData) setLoans(loansData);
             if (usersData) setUsers(usersData);
+            if (expensesData) setExpenses(expensesData);
         } catch (error) {
             if (attempt < 2) {
                 await new Promise(resolve => setTimeout(resolve, 1000));
@@ -577,6 +586,64 @@ export const BanquitoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
     };
 
+    // ==================== EXPENSES ====================
+    const addExpense = async (expenseData: Omit<Expense, 'id'>): Promise<{ success: boolean; error?: string }> => {
+        try {
+            const res = await fetch(`${API_BASE}/expenses`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(expenseData)
+            });
+            const data = await res.json();
+            if (!res.ok || data?.success === false) {
+                return { success: false, error: data?.error || 'No se pudo registrar el gasto' };
+            }
+            setExpenses(prev => [data, ...prev]);
+            return { success: true };
+        } catch (error) {
+            console.error('Error adding expense:', error);
+            return { success: false, error: 'Error de conexión al registrar el gasto' };
+        }
+    };
+
+    const updateExpense = async (id: string, data: Partial<Expense>): Promise<{ success: boolean; error?: string }> => {
+        try {
+            const existing = expenses.find(e => e.id === id);
+            if (!existing) return { success: false, error: 'Gasto no encontrado' };
+            const updated = { ...existing, ...data };
+
+            const res = await fetch(`${API_BASE}/expenses/${id}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(updated)
+            });
+            const resData = await res.json();
+            if (!res.ok || resData?.success === false) {
+                return { success: false, error: resData?.error || 'No se pudo actualizar el gasto' };
+            }
+            setExpenses(prev => prev.map(e => (e.id === id ? updated : e)));
+            return { success: true };
+        } catch (error) {
+            console.error('Error updating expense:', error);
+            return { success: false, error: 'Error de conexión al actualizar el gasto' };
+        }
+    };
+
+    const deleteExpense = async (id: string): Promise<{ success: boolean; error?: string }> => {
+        try {
+            const res = await fetch(`${API_BASE}/expenses/${id}`, { method: 'DELETE' });
+            const resData = await res.json();
+            if (!res.ok || resData?.success === false) {
+                return { success: false, error: resData?.error || 'No se pudo eliminar el gasto' };
+            }
+            setExpenses(prev => prev.filter(e => e.id !== id));
+            return { success: true };
+        } catch (error) {
+            console.error('Error deleting expense:', error);
+            return { success: false, error: 'Error de conexión al eliminar el gasto' };
+        }
+    };
+
     // ==================== MIGRATION ====================
     const migrateData = async () => {
         try {
@@ -613,7 +680,7 @@ export const BanquitoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
     };
 
-    const importBackup = async (data: any): Promise<boolean> => {
+    const importBackup = async (data: unknown): Promise<{ success: boolean; error?: string }> => {
         try {
             const res = await fetch(`${API_BASE}/admin/import`, {
                 method: 'POST',
@@ -621,26 +688,34 @@ export const BanquitoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 body: JSON.stringify(data)
             });
 
-            if (res.ok) {
+            const payload = await res.json().catch(() => null);
+            if (res.ok && payload?.success !== false) {
                 await loadData();
-                return true;
+                return { success: true };
             }
-            return false;
+            return {
+                success: false,
+                error: payload?.error || `Error del servidor (${res.status})`
+            };
         } catch (error) {
             console.error('Import error:', error);
-            return false;
+            return {
+                success: false,
+                error: error instanceof Error ? error.message : 'Error de conexión con el servidor'
+            };
         }
     };
 
     return (
         <BanquitoContext.Provider value={{
-            members, weeklyPayments, monthlyFees, activities, memberActivities, loans, isLoading,
+            members, weeklyPayments, monthlyFees, activities, memberActivities, loans, expenses, isLoading,
             users, currentUser,
             login, logout, registerMember, addUser, updateUser, deleteUser,
             addMember, updateMember, deleteMember,
             recordWeeklyPayment, recordMonthlyFee,
             addActivity, updateActivity, deleteActivity, updateMemberActivity,
             addLoan, updateLoan, deleteLoan, addLoanPayment, updateLoanPayment, deleteLoanPayment,
+            addExpense, updateExpense, deleteExpense,
             migrateData, importBackup
         }}>
             {children}

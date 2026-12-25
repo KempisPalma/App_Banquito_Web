@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, Users, DollarSign, Gift, CreditCard, Menu, X, Bell, Search, ChevronLeft, ChevronRight, Clock, Settings, Download, Upload, LogOut, Shield, FileText, Info, AlertTriangle, CheckCircle, AlertCircle } from 'lucide-react';
+import { LayoutDashboard, Users, DollarSign, Gift, CreditCard, Receipt, Menu, X, Bell, Search, ChevronLeft, ChevronRight, Clock, Settings, Download, Upload, LogOut, Shield, FileText, Info, AlertTriangle, CheckCircle, AlertCircle } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import clsx from 'clsx';
 import { useBanquito } from '../context/BanquitoContext';
@@ -9,13 +9,14 @@ import { useNotifications } from '../hooks/useNotifications';
 const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const location = useLocation();
     const navigate = useNavigate();
-    const { loans, members, currentUser, logout, activities, weeklyPayments, monthlyFees, memberActivities, importBackup } = useBanquito();
+    const { loans, members, users, currentUser, logout, activities, weeklyPayments, monthlyFees, memberActivities, expenses, isLoading, importBackup } = useBanquito();
     const { notifications, dueLoanNotifications, markAsRead, clearAll } = useNotifications();
 
     const [isMobileMenuOpen, setIsMobileMenuOpen] = React.useState(false);
     const [isSidebarCollapsed, setIsSidebarCollapsed] = React.useState(false);
     const [isNotificationOpen, setIsNotificationOpen] = React.useState(false);
     const [isSettingsOpen, setIsSettingsOpen] = React.useState(false);
+    const [isRestoring, setIsRestoring] = React.useState(false);
     const [searchQuery, setSearchQuery] = React.useState('');
     const [isSearchOpen, setIsSearchOpen] = React.useState(false);
     const [isProfileModalOpen, setIsProfileModalOpen] = React.useState(false);
@@ -26,6 +27,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         { path: '/payments', label: 'Pagos', icon: DollarSign, permission: null, visibleForSocio: true },
         { path: '/activities', label: 'Actividades', icon: Gift, permission: null, visibleForSocio: true },
         { path: '/loans', label: 'Préstamos', icon: CreditCard, permission: null, visibleForSocio: true },
+        { path: '/expenses', label: 'Gastos', icon: Receipt, permission: null, visibleForSocio: true },
         { path: '/report', label: 'Reporte', icon: FileText, permission: 'view_reports', visibleForSocio: false },
         { path: '/admin/users', label: 'Usuarios', icon: Shield, permission: 'admin', visibleForSocio: false },
     ];
@@ -99,8 +101,21 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
             }
         });
 
+        // Search expenses
+        expenses.forEach(expense => {
+            if (expense.description.toLowerCase().includes(query) || expense.category.toLowerCase().includes(query)) {
+                results.push({
+                    type: 'Gasto',
+                    title: expense.description,
+                    subtitle: `$${expense.amount.toFixed(2)} - ${expense.category}`,
+                    path: '/expenses',
+                    icon: Receipt
+                });
+            }
+        });
+
         return results.slice(0, 8); // Limit to 8 results
-    }, [searchQuery, members, loans, activities]);
+    }, [searchQuery, members, loans, activities, expenses]);
 
     const handleSearchResultClick = (path: string) => {
         navigate(path);
@@ -142,14 +157,23 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     };
 
     const handleExportData = () => {
+        if (isLoading) {
+            alert('Espera un momento a que terminen de cargar todos los datos antes de crear la copia de seguridad.');
+            return;
+        }
+
         const data = {
+            backupVersion: 2,
+            appName: 'Banquito App',
+            exportDate: new Date().toISOString(),
             members,
+            users,
             loans,
             weeklyPayments,
             monthlyFees,
             activities,
             memberActivities,
-            exportDate: new Date().toISOString()
+            expenses
         };
 
         const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -166,24 +190,54 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
     const handleImportData = (event: React.ChangeEvent<HTMLInputElement>) => {
         const file = event.target.files?.[0];
-        if (!file) return;
+        event.target.value = '';
+        if (!file || isRestoring) return;
 
         const reader = new FileReader();
         reader.onload = async (e) => {
             try {
-                const data = JSON.parse(e.target?.result as string);
+                const parsed = JSON.parse(e.target?.result as string);
+                if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                    alert('❌ El archivo seleccionado no es una copia de seguridad válida de Banquito.');
+                    return;
+                }
 
-                // Use context import function
-                const success = await importBackup(data);
+                const keys = ['members', 'users', 'loans', 'weeklyPayments', 'monthlyFees', 'activities', 'memberActivities', 'expenses'];
+                const hasBackupArrays = keys.some(key => Array.isArray(parsed[key]));
+                if (!hasBackupArrays) {
+                    alert('❌ El archivo JSON no contiene tablas válidas de Banquito.');
+                    return;
+                }
 
-                if (success) {
-                    alert('✅ Datos importados correctamente. La página se recargará.');
+                const summaryLines = [
+                    parsed.exportDate ? `• Fecha de copia: ${new Date(parsed.exportDate).toLocaleString('es-EC')}` : null,
+                    `• Socios: ${Array.isArray(parsed.members) ? parsed.members.length : 0}`,
+                    `• Préstamos: ${Array.isArray(parsed.loans) ? parsed.loans.length : 0}`,
+                    `• Pagos semanales: ${Array.isArray(parsed.weeklyPayments) ? parsed.weeklyPayments.length : 0}`,
+                    `• Rifas mensuales: ${Array.isArray(parsed.monthlyFees) ? parsed.monthlyFees.length : 0}`,
+                    `• Actividades: ${Array.isArray(parsed.activities) ? parsed.activities.length : 0}`,
+                    Array.isArray(parsed.expenses) ? `• Gastos: ${parsed.expenses.length}` : '• Gastos: (no incluidos en esta copia; se conservarán los actuales)',
+                    Array.isArray(parsed.users) ? `• Usuarios: ${parsed.users.length}` : null,
+                ].filter(Boolean).join('\n');
+
+                const confirmed = window.confirm(
+                    `¿Deseas restaurar esta copia de seguridad?\n\n${summaryLines}\n\nSe reemplazarán los registros de las tablas incluidas en este respaldo por los valores del archivo.`
+                );
+                if (!confirmed) return;
+
+                setIsRestoring(true);
+                const result = await importBackup(parsed);
+                setIsRestoring(false);
+
+                if (result.success) {
+                    alert('✅ Copia de seguridad restaurada correctamente. La página se recargará.');
                     window.location.reload();
                 } else {
-                    alert('❌ Error al importar datos. Verifica la conexión con el servidor.');
+                    alert(`❌ Error al restaurar la copia de seguridad: ${result.error || 'Verifica la conexión con el servidor.'}`);
                 }
-            } catch (error) {
-                alert('Error al leer el archivo. Verifica que sea un JSON válido.');
+            } catch {
+                setIsRestoring(false);
+                alert('❌ Error al leer el archivo. Verifica que sea un archivo .json válido.');
             }
         };
         reader.readAsText(file);
@@ -690,18 +744,30 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                                 <div className="p-4 border-b border-slate-100">
                                     <h3 className="font-bold text-slate-800">Configuración</h3>
                                 </div>
-                                <div className="p-2">
+                                <div className="p-2 space-y-1">
                                     <button
                                         onClick={handleExportData}
-                                        className="w-full flex items-center px-4 py-3 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-primary-600 transition-colors"
+                                        disabled={isRestoring}
+                                        className="w-full flex items-center px-3.5 py-2.5 rounded-xl text-left text-slate-700 hover:bg-slate-50 hover:text-primary-600 transition-colors disabled:opacity-50"
                                     >
-                                        <Download size={18} className="mr-3" />
-                                        Exportar Datos
+                                        <Download size={18} className="mr-3 shrink-0 text-indigo-500" />
+                                        <div>
+                                            <div className="text-sm font-semibold leading-tight">Crear Copia de Seguridad</div>
+                                            <div className="text-[11px] text-slate-400">Descargar respaldo completo (.json)</div>
+                                        </div>
                                     </button>
-                                    <label className="w-full flex items-center px-4 py-3 rounded-xl text-slate-600 hover:bg-slate-50 hover:text-primary-600 transition-colors cursor-pointer">
-                                        <Upload size={18} className="mr-3" />
-                                        importar Datos
-                                        <input type="file" accept=".json" onChange={handleImportData} className="hidden" />
+                                    <label className={clsx(
+                                        "w-full flex items-center px-3.5 py-2.5 rounded-xl text-left text-slate-700 hover:bg-slate-50 hover:text-primary-600 transition-colors",
+                                        isRestoring ? "opacity-50 cursor-wait pointer-events-none" : "cursor-pointer"
+                                    )}>
+                                        <Upload size={18} className="mr-3 shrink-0 text-emerald-600" />
+                                        <div>
+                                            <div className="text-sm font-semibold leading-tight">
+                                                {isRestoring ? 'Restaurando copia...' : 'Restaurar Copia de Seguridad'}
+                                            </div>
+                                            <div className="text-[11px] text-slate-400">Recuperar datos desde archivo .json</div>
+                                        </div>
+                                        <input type="file" accept=".json" onChange={handleImportData} disabled={isRestoring} className="hidden" />
                                     </label>
                                 </div>
                             </motion.div>

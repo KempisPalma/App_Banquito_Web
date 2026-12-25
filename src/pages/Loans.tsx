@@ -503,14 +503,9 @@ const Loans: React.FC = () => {
                         const borrowerName = loan.borrowerType === 'member' ? (member?.name || 'Socio Desconocido') : loan.clientName;
 
                         const originalDueDate = new Date(loan.endDate);
-                        const isOverdue = new Date() > originalDueDate && loan.status !== 'paid';
                         const calculations = calculateTotalDue(loan);
-                        
-                        // La próxima fecha de corte avanza 1 mes por cada mes de mora generado
-                        const nextDueDate = new Date(loan.endDate);
-                        if (calculations.monthsOverdue > 0) {
-                            nextDueDate.setMonth(nextDueDate.getMonth() + calculations.monthsOverdue);
-                        }
+                        const isPaid = loan.status === 'paid' || calculations.remaining <= 0.01;
+                        const isOverdue = !isPaid && new Date() > originalDueDate;
                         
                         const progress = Math.min((calculations.totalPaid / calculations.totalDue) * 100, 100);
 
@@ -544,12 +539,6 @@ const Loans: React.FC = () => {
                                                         <Clock size={10} className="mr-1" />
                                                         Vence: {originalDueDate.toLocaleDateString()}
                                                     </p>
-                                                    {calculations.monthsOverdue > 0 && (
-                                                        <p className="text-[10px] flex items-center font-semibold text-red-600">
-                                                            <AlertTriangle size={10} className="mr-1" />
-                                                            Corte mora: {nextDueDate.toLocaleDateString()}
-                                                        </p>
-                                                    )}
                                                 </div>
                                             </div>
                                             <span className={`px-2 py-1 rounded text-[10px] font-bold uppercase tracking-wider ${Math.abs(calculations.totalPaid - calculations.totalDue) < 0.1 || calculations.totalPaid >= calculations.totalDue
@@ -575,18 +564,6 @@ const Loans: React.FC = () => {
                                                     +${calculations.baseInterest.toFixed(2)}
                                                 </span>
                                             </div>
-
-                                            {calculations.overdueInterest > 0 && (
-                                                <div className="flex justify-between text-xs items-center px-1.5">
-                                                    <span className="text-red-600 flex items-center font-medium">
-                                                        <AlertTriangle size={11} className="mr-1" />
-                                                        Mora ({calculations.monthsOverdue} {calculations.monthsOverdue === 1 ? 'mes' : 'meses'})
-                                                    </span>
-                                                    <span className="font-bold text-red-700 text-xs py-0.5 px-1 bg-red-50 rounded">
-                                                        +${calculations.overdueInterest.toFixed(2)}
-                                                    </span>
-                                                </div>
-                                            )}
 
                                             <div className="pt-2 border-t border-slate-100">
                                                 <div className="flex justify-between items-end mb-1.5">
@@ -1051,8 +1028,9 @@ const Loans: React.FC = () => {
                     const borrowerName = selectedLoanHistory.borrowerType === 'member' ? (member?.name || 'Socio Desconocido') : selectedLoanHistory.clientName;
 
                     const originalDueDate = new Date(selectedLoanHistory.endDate);
-                    const isOverdue = new Date() > originalDueDate && selectedLoanHistory.status !== 'paid';
                     const calculations = calculateTotalDue(selectedLoanHistory);
+                    const isPaid = selectedLoanHistory.status === 'paid' || calculations.remaining <= 0.01;
+                    const isOverdue = !isPaid && new Date() > originalDueDate;
 
                     const totalPrincipalPaid = selectedLoanHistory.payments
                         .filter(p => p.paymentType === 'principal')
@@ -1060,12 +1038,6 @@ const Loans: React.FC = () => {
                     const totalInterestPaid = selectedLoanHistory.payments
                         .filter(p => p.paymentType === 'interest')
                         .reduce((a, p) => a + p.amount, 0);
-
-                    // La próxima fecha de corte avanza 1 mes por cada mes de mora generado
-                    const nextDueDate = new Date(selectedLoanHistory.endDate);
-                    if (calculations.monthsOverdue > 0) {
-                        nextDueDate.setMonth(nextDueDate.getMonth() + calculations.monthsOverdue);
-                    }
 
                     return (
                         <div className="space-y-6">
@@ -1131,17 +1103,6 @@ const Loans: React.FC = () => {
                                                 Vence: {originalDueDate.toLocaleDateString()}
                                             </span>
                                         </div>
-                                        {calculations.monthsOverdue > 0 && (
-                                            <>
-                                                <div className="w-px h-4 bg-slate-300 hidden sm:block"></div>
-                                                <div className="flex items-center gap-1.5 text-red-600 font-bold">
-                                                    <AlertTriangle size={12} />
-                                                    <span>
-                                                        Próx. corte mora ({calculations.monthsOverdue} {calculations.monthsOverdue === 1 ? 'mes' : 'meses'}): {nextDueDate.toLocaleDateString()}
-                                                    </span>
-                                                </div>
-                                            </>
-                                        )}
                                     </div>
 
                                     {/* Progress Bar */}

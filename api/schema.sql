@@ -107,3 +107,15 @@ CREATE TABLE IF NOT EXISTS user_settings (
     setting_value TEXT,
     UNIQUE(user_id, setting_key)
 );
+
+-- Expenses table (gastos operativos del banquito)
+CREATE TABLE IF NOT EXISTS expenses (
+    id TEXT PRIMARY KEY,
+    description TEXT NOT NULL,
+    category TEXT DEFAULT 'General',
+    amount NUMERIC NOT NULL,
+    date TIMESTAMP WITH TIME ZONE,
+    notes TEXT
+);
+
+ALTER TABLE public.expenses ENABLE ROW LEVEL SECURITY;

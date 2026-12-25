@@ -1,7 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import type { Member, WeeklyPayment, MonthlyFee } from '../types';
 import { Check, ChevronDown } from 'lucide-react';
-import { motion } from 'framer-motion';
 
 interface MemberPaymentHistoryProps {
     member: Member;
@@ -9,6 +8,7 @@ interface MemberPaymentHistoryProps {
     weeklyPayments: WeeklyPayment[];
     monthlyFees: MonthlyFee[];
     initialAction?: string;
+    onActionChange?: (action: string) => void;
     reportData?: any[]; // We'll type this properly or use any for now to avoid circular deps if types aren't exported
 }
 
@@ -23,6 +23,7 @@ export const MemberPaymentHistory: React.FC<MemberPaymentHistoryProps> = ({
     weeklyPayments,
     monthlyFees,
     initialAction,
+    onActionChange,
     reportData
 }) => {
     const [selectedAction, setSelectedAction] = useState<string>(
@@ -58,6 +59,7 @@ export const MemberPaymentHistory: React.FC<MemberPaymentHistoryProps> = ({
 
     const loanShare = currentReportItem?.loanShare || 0;
     const activityShare = currentReportItem?.activityShare || 0;
+    const expenseShare = currentReportItem?.expenseShare || 0;
 
     // Helper to check payment status
     const getPaymentStatus = (monthIndex: number, week: number) => {
@@ -83,7 +85,11 @@ export const MemberPaymentHistory: React.FC<MemberPaymentHistoryProps> = ({
                     <div className="relative">
                         <select
                             value={selectedAction}
-                            onChange={(e) => setSelectedAction(e.target.value)}
+                            onChange={(e) => {
+                                const nextAction = e.target.value;
+                                setSelectedAction(nextAction);
+                                onActionChange?.(nextAction);
+                            }}
                             className="appearance-none bg-slate-50 border border-slate-200 text-slate-700 py-2 pl-4 pr-10 rounded-xl font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer hover:bg-slate-100 transition-colors"
                         >
                             {member.aliases.map(alias => (
@@ -96,28 +102,52 @@ export const MemberPaymentHistory: React.FC<MemberPaymentHistoryProps> = ({
             </div>
 
             {/* Stats Summary */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 report-stats-grid">
-                <div className="bg-gradient-to-br from-blue-500 to-blue-600 rounded-2xl p-4 text-white shadow-lg shadow-blue-500/20">
-                    <p className="text-blue-100 text-xs font-medium mb-1">Total de Pagos Mensuales</p>
-                    <p className="text-2xl font-bold">${totalWeeklyPaid.toFixed(2)}</p>
-                </div>
-                <div className="bg-gradient-to-br from-purple-500 to-purple-600 rounded-2xl p-4 text-white shadow-lg shadow-purple-500/20">
-                    <p className="text-purple-100 text-xs font-medium mb-1">Total de Rifas Mensuales</p>
-                    <p className="text-2xl font-bold">${totalFeesPaid.toFixed(2)}</p>
-                </div>
-                <div className="bg-gradient-to-br from-emerald-500 to-emerald-600 rounded-2xl p-4 text-white shadow-lg shadow-emerald-500/20">
-                    <p className="text-emerald-100 text-xs font-medium mb-1">Ganancia en Préstamos</p>
-                    <p className="text-2xl font-bold">${loanShare.toFixed(2)}</p>
-                </div>
-                <div className="bg-gradient-to-br from-amber-500 to-amber-600 rounded-2xl p-4 text-white shadow-lg shadow-amber-500/20">
-                    <p className="text-amber-100 text-xs font-medium mb-1">Ganancia en Actividades</p>
-                    <p className="text-2xl font-bold">${activityShare.toFixed(2)}</p>
-                </div>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 report-stats-grid">
+                {[
+                    {
+                        label: 'Aportes Semanales',
+                        value: `$${totalWeeklyPaid.toFixed(2)}`,
+                        cardClass: 'from-blue-500 to-blue-600 shadow-blue-500/20',
+                        labelClass: 'text-blue-100',
+                    },
+                    {
+                        label: 'Rifas Mensuales',
+                        value: `$${totalFeesPaid.toFixed(2)}`,
+                        cardClass: 'from-purple-500 to-purple-600 shadow-purple-500/20',
+                        labelClass: 'text-purple-100',
+                    },
+                    {
+                        label: 'Ganancia Préstamos',
+                        value: `+$${loanShare.toFixed(2)}`,
+                        cardClass: 'from-emerald-500 to-emerald-600 shadow-emerald-500/20',
+                        labelClass: 'text-emerald-100',
+                    },
+                    {
+                        label: 'Ganancia Actividades',
+                        value: `${activityShare >= 0 ? '+' : '-'}$${Math.abs(activityShare).toFixed(2)}`,
+                        cardClass: 'from-amber-500 to-amber-600 shadow-amber-500/20',
+                        labelClass: 'text-amber-100',
+                    },
+                    {
+                        label: 'Parte de Gastos',
+                        value: `-$${expenseShare.toFixed(2)}`,
+                        cardClass: 'from-rose-500 to-rose-600 shadow-rose-500/20 col-span-2 sm:col-span-1',
+                        labelClass: 'text-rose-100',
+                    },
+                ].map((stat) => (
+                    <div
+                        key={stat.label}
+                        className={`min-w-0 flex flex-col justify-between bg-gradient-to-br ${stat.cardClass} rounded-2xl p-3 text-white shadow-lg`}
+                    >
+                        <p className={`${stat.labelClass} text-[11px] font-medium mb-1.5 leading-tight`}>{stat.label}</p>
+                        <p className="text-base sm:text-lg font-bold tabular-nums tracking-tight whitespace-nowrap">{stat.value}</p>
+                    </div>
+                ))}
             </div>
 
             {/* Detailed Table */}
             <div className="overflow-hidden rounded-2xl border border-slate-200 shadow-xl shadow-slate-200/50 bg-white">
-                <div className="overflow-x-auto">
+                <div className="overflow-x-auto overflow-y-hidden [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
                     <table className="w-full text-sm">
                         <thead>
                             <tr className="bg-slate-50 border-b border-slate-200">
@@ -137,11 +167,8 @@ export const MemberPaymentHistory: React.FC<MemberPaymentHistoryProps> = ({
                                 const feeStatus = getFeeStatus(monthIndex);
 
                                 return (
-                                    <motion.tr
+                                    <tr
                                         key={monthName}
-                                        initial={{ opacity: 0, y: 5 }}
-                                        animate={{ opacity: 1, y: 0 }}
-                                        transition={{ delay: monthIndex * 0.03 }}
                                         className="hover:bg-slate-50/50 transition-colors"
                                     >
                                         <td className="px-4 py-3 font-medium text-slate-700 bg-slate-50/30">
@@ -201,7 +228,7 @@ export const MemberPaymentHistory: React.FC<MemberPaymentHistoryProps> = ({
                                                 )}
                                             </div>
                                         </td>
-                                    </motion.tr>
+                                    </tr>
                                 );
                             })}
                         </tbody>

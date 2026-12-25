@@ -89,3 +89,12 @@ export interface User {
     permissions: Permission[];
     active: boolean;
 }
+
+export interface Expense {
+    id: string;
+    description: string;
+    category: string;
+    amount: number;
+    date: string;
+    notes?: string;
+}

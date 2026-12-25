@@ -1,4 +1,4 @@
-import type { Member, WeeklyPayment, MonthlyFee, Loan, Activity, MemberActivity } from '../types';
+import type { Member, WeeklyPayment, MonthlyFee, Loan, Activity, MemberActivity, Expense } from '../types';
 
 export interface GeneralReportPrintInput {
     year: number;
@@ -8,9 +8,26 @@ export interface GeneralReportPrintInput {
     loans: Loan[];
     activities: Activity[];
     memberActivities: MemberActivity[];
+    expenses: Expense[];
 }
 
 const MONTHS_SHORT = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+const MONTHS_FULL = [
+    'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+    'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
+];
+
+export interface MemberReportPrintInput {
+    year: number;
+    member: Member;
+    actionAlias?: string;
+    weeklyPayments: WeeklyPayment[];
+    monthlyFees: MonthlyFee[];
+    loanShare: number;
+    activityShare: number;
+    expenseShare: number;
+    totalReceive: number;
+}
 
 const escapeHtml = (value: unknown): string => {
     const str = value === null || value === undefined ? '' : String(value);
@@ -67,7 +84,8 @@ export const buildGeneralReportHtml = ({
     monthlyFees,
     loans,
     activities,
-    memberActivities
+    memberActivities,
+    expenses
 }: GeneralReportPrintInput): string => {
     const generatedAt = new Date();
     const generatedDateStr = `${formatDate(generatedAt.toISOString())} ${String(generatedAt.getHours()).padStart(2, '0')}:${String(generatedAt.getMinutes()).padStart(2, '0')}`;
@@ -183,10 +201,18 @@ export const buildGeneralReportHtml = ({
     const totalActivityNetProfit = totalActivityRevenue - totalActivityInvestment;
     const pendingActivitiesAmount = activitySummaries.reduce((acc, a) => acc + a.pendingAmount, 0);
 
+    // Expenses breakdown
+    const yearExpenses = expenses
+        .filter(e => getYearFromDate(e.date) === year)
+        .slice()
+        .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+    const totalExpenses = yearExpenses.reduce((acc, e) => acc + e.amount, 0);
+
     const loanSharePerAction = totalActions > 0 ? totalInterestCollected / totalActions : 0;
     const activitySharePerAction = totalActions > 0 ? totalActivityNetProfit / totalActions : 0;
+    const expenseSharePerAction = totalActions > 0 ? totalExpenses / totalActions : 0;
 
-    const totalAssets = grandTotalSavings + totalInterestCollected + totalActivityNetProfit;
+    const totalAssets = grandTotalSavings + totalInterestCollected + totalActivityNetProfit - totalExpenses;
     const cashOnHand = totalAssets - principalOutstanding;
     const projectedTotal = cashOnHand + pendingLoansAmount + pendingActivitiesAmount;
 
@@ -201,7 +227,7 @@ export const buildGeneralReportHtml = ({
         const weeklySum = mWeekly.reduce((acc, p) => acc + p.amount, 0);
         const monthlySum = mMonthly.reduce((acc, f) => acc + f.amount, 0);
         const savingsTotal = weeklySum + monthlySum;
-        const totalReceive = savingsTotal + loanSharePerAction + activitySharePerAction;
+        const totalReceive = savingsTotal + loanSharePerAction + activitySharePerAction - expenseSharePerAction;
 
         const monthlyTotals = Array.from({ length: 12 }, (_, mIdx) => {
             const w = mWeekly.filter(p => p.month === mIdx).reduce((acc, p) => acc + p.amount, 0);
@@ -218,6 +244,7 @@ export const buildGeneralReportHtml = ({
             savingsTotal,
             loanShare: loanSharePerAction,
             activityShare: activitySharePerAction,
+            expenseShare: expenseSharePerAction,
             totalReceive,
             monthlyTotals
         };
@@ -350,9 +377,22 @@ export const buildGeneralReportHtml = ({
             <td class="num font-semibold">${formatMoney(row.savingsTotal)}</td>
             <td class="num text-emerald">${formatMoney(row.loanShare)}</td>
             <td class="num text-purple">${formatMoney(row.activityShare)}</td>
+            <td class="num text-rose">-${formatMoney(row.expenseShare)}</td>
             <td class="num font-bold highlight-cell">${formatMoney(row.totalReceive)}</td>
         </tr>
     `).join('');
+
+    const expensesRowsHtml = yearExpenses.length === 0
+        ? `<tr><td colspan="5" class="empty">No hay gastos operativos registrados en ${year}.</td></tr>`
+        : yearExpenses.map(e => `
+            <tr>
+                <td>${formatDate(e.date)}</td>
+                <td class="font-semibold">${escapeHtml(e.description)}</td>
+                <td>${escapeHtml(e.category || 'General')}</td>
+                <td class="muted">${escapeHtml(e.notes || '-')}</td>
+                <td class="num text-rose font-semibold">-${formatMoney(e.amount)}</td>
+            </tr>
+        `).join('');
 
     const directoryBodyHtml = members.map(m => `
         <tr>
@@ -900,6 +940,7 @@ export const buildGeneralReportHtml = ({
     .text-emerald { color: #047857; }
     .text-purple { color: #6d28d9; }
     .text-amber { color: #b45309; }
+    .text-rose { color: #be123c; }
     .highlight-cell { background: #eff6ff !important; color: #1e3a8a; }
 
     .empty {
@@ -965,7 +1006,7 @@ export const buildGeneralReportHtml = ({
             <div>
                 <h1>Reporte General del Banquito — ${year}</h1>
                 <p class="header-sub">
-                    Generado el ${generatedDateStr} · ${members.length} socios (${totalActions} acciones) · ${yearLoans.length} préstamos · ${yearWeeklyPayments.length} aportes semanales · ${yearMonthlyFees.length} cuotas mensuales · ${yearActivities.length} actividades
+                    Generado el ${generatedDateStr} · ${members.length} socios (${totalActions} acciones) · ${yearLoans.length} préstamos · ${yearWeeklyPayments.length} aportes semanales · ${yearMonthlyFees.length} cuotas mensuales · ${yearActivities.length} actividades · ${yearExpenses.length} gastos
                 </p>
             </div>
             <span class="header-badge">Ejercicio ${year}</span>
@@ -981,7 +1022,7 @@ export const buildGeneralReportHtml = ({
         <div class="kpi-card primary">
             <div class="kpi-label">Ahorro Total (Activos)</div>
             <div class="kpi-value">${formatMoney(totalAssets)}</div>
-            <div class="kpi-note">Aportes + Ganancias</div>
+            <div class="kpi-note">Aportes + Ganancias − Gastos</div>
         </div>
         <div class="kpi-card amber">
             <div class="kpi-label">Por Cobrar</div>
@@ -1017,7 +1058,9 @@ export const buildGeneralReportHtml = ({
             <tr><td>Inversión total en actividades y rifas (${year})</td><td class="num">${formatMoney(totalActivityInvestment)}</td></tr>
             <tr class="total-row"><td>Ganancia neta de actividades y rifas (${year})</td><td class="num text-purple">${formatMoney(totalActivityNetProfit)}</td></tr>
             <tr><td>Parte de actividades por acción (1 / ${totalActions})</td><td class="num">${formatMoney(activitySharePerAction)}</td></tr>
-            <tr class="total-row"><td>Ahorro Total / Activos (Aportes + Intereses + Actividades)</td><td class="num">${formatMoney(totalAssets)}</td></tr>
+            <tr><td>Gastos operativos del Banquito (${yearExpenses.length} registros en ${year})</td><td class="num text-rose">-${formatMoney(totalExpenses)}</td></tr>
+            <tr><td>Descuento de gastos por acción (1 / ${totalActions})</td><td class="num text-rose">-${formatMoney(expenseSharePerAction)}</td></tr>
+            <tr class="total-row"><td>Ahorro Total / Activos (Aportes + Intereses + Actividades − Gastos)</td><td class="num">${formatMoney(totalAssets)}</td></tr>
             <tr class="total-row"><td>Dinero en Caja Disponible (Activos − Capital prestado activo)</td><td class="num text-emerald">${formatMoney(cashOnHand)}</td></tr>
             <tr><td>Saldo por cobrar en préstamos activos/vencidos</td><td class="num">${formatMoney(pendingLoansAmount)}</td></tr>
             <tr><td>Saldo por cobrar en actividades / boletos pendientes</td><td class="num">${formatMoney(pendingActivitiesAmount)}</td></tr>
@@ -1040,6 +1083,7 @@ export const buildGeneralReportHtml = ({
                 <th class="num">Total Aportado</th>
                 <th class="num">Part. Préstamos</th>
                 <th class="num">Part. Actividades</th>
+                <th class="num">Gastos</th>
                 <th class="num">Total a Recibir</th>
             </tr>
         </thead>
@@ -1054,12 +1098,13 @@ export const buildGeneralReportHtml = ({
                 <td class="num">${formatMoney(grandTotalSavings)}</td>
                 <td class="num">${formatMoney(totalInterestCollected)}</td>
                 <td class="num">${formatMoney(totalActivityNetProfit)}</td>
+                <td class="num text-rose">-${formatMoney(totalExpenses)}</td>
                 <td class="num">${formatMoney(totalAssets)}</td>
             </tr>
         </tfoot>
     </table>
     <div class="note-box">
-        Criterio: Cada acción recibe su ahorro acumulado (aportes semanales + cuotas mensuales de ${year}) más su parte proporcional de intereses de préstamos (${formatMoney(loanSharePerAction)}) y ganancia neta de actividades (${formatMoney(activitySharePerAction)}).
+        Criterio: Cada acción recibe su ahorro acumulado (aportes semanales + cuotas mensuales de ${year}) más su parte proporcional de intereses de préstamos (${formatMoney(loanSharePerAction)}) y ganancia neta de actividades (${formatMoney(activitySharePerAction)}), menos su parte proporcional de gastos operativos (${formatMoney(expenseSharePerAction)}).
     </div>
 
     <h2 class="section-title">3. Directorio de Socios</h2>
@@ -1213,7 +1258,30 @@ export const buildGeneralReportHtml = ({
 
     ${activityMatrixHtml}
 
-    <h2 class="section-title">7. Observaciones y Puntos a Revisar</h2>
+    <h2 class="section-title">7. Gastos Operativos del Banquito (${year})</h2>
+    <table>
+        <thead>
+            <tr>
+                <th>Fecha</th>
+                <th>Descripción</th>
+                <th>Categoría</th>
+                <th>Notas</th>
+                <th class="num">Monto</th>
+            </tr>
+        </thead>
+        <tbody>
+            ${expensesRowsHtml}
+        </tbody>
+        ${yearExpenses.length > 0 ? `
+        <tfoot>
+            <tr class="total-row">
+                <td colspan="4">TOTAL GASTOS (${yearExpenses.length} registros · -${formatMoney(expenseSharePerAction)} por acción)</td>
+                <td class="num text-rose">-${formatMoney(totalExpenses)}</td>
+            </tr>
+        </tfoot>` : ''}
+    </table>
+
+    <h2 class="section-title">8. Observaciones y Puntos a Revisar</h2>
     <div class="note-box">
         ${observations.length === 0
             ? 'No se detectaron inconsistencias o saldos pendientes relevantes en los registros.'
@@ -1229,10 +1297,9 @@ export const buildGeneralReportHtml = ({
 </html>`;
 };
 
-export const printGeneralReport = (input: GeneralReportPrintInput): void => {
-    const html = buildGeneralReportHtml(input);
+const printHtmlDocument = (html: string, title: string): void => {
     const originalTitle = document.title;
-    document.title = `Reporte General Banquito ${input.year}`;
+    document.title = title;
 
     const iframe = document.createElement('iframe');
     iframe.setAttribute('aria-hidden', 'true');
@@ -1270,4 +1337,454 @@ export const printGeneralReport = (input: GeneralReportPrintInput): void => {
 
     iframe.srcdoc = html;
     document.body.appendChild(iframe);
+};
+
+export const buildMemberReportHtml = ({
+    year,
+    member,
+    actionAlias,
+    weeklyPayments,
+    monthlyFees,
+    loanShare,
+    activityShare,
+    expenseShare,
+    totalReceive,
+}: MemberReportPrintInput): string => {
+    const hasAliases = Boolean(member.aliases && member.aliases.length > 0);
+    const activeAction = actionAlias || (hasAliases ? member.aliases![0] : '');
+
+    const filteredPayments = weeklyPayments.filter(p =>
+        p.memberId === member.id &&
+        p.year === year &&
+        (hasAliases ? (p.actionAlias || '') === activeAction : true)
+    );
+    const filteredFees = monthlyFees.filter(f =>
+        f.memberId === member.id &&
+        f.year === year &&
+        (hasAliases ? (f.actionAlias || '') === activeAction : true)
+    );
+
+    const totalWeeklyPaid = filteredPayments.reduce((acc, curr) => acc + curr.amount, 0);
+    const totalFeesPaid = filteredFees.reduce((acc, curr) => acc + curr.amount, 0);
+    const totalSavings = totalWeeklyPaid + totalFeesPaid;
+    const memberInitial = escapeHtml((member.name || 'S').trim().charAt(0).toUpperCase() || 'S');
+    const generatedDateStr = new Date().toLocaleDateString('es-EC', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+    });
+
+    const formatCellAmount = (amount: number): string =>
+        Number.isInteger(amount) ? `$${amount}` : `$${amount.toFixed(2)}`;
+
+    const monthRowsHtml = MONTHS_FULL.map((monthName, monthIdx) => {
+        let monthSum = 0;
+        const weekCells = [1, 2, 3, 4, 5].map(weekNum => {
+            const p = filteredPayments.find(wp => wp.month === monthIdx && wp.week === weekNum);
+            if (p && p.amount > 0) {
+                monthSum += p.amount;
+                return `<td><span class="pill pill-week">${formatCellAmount(p.amount)}</span></td>`;
+            }
+            return `<td><span class="empty-dot">—</span></td>`;
+        }).join('');
+
+        const fee = filteredFees.find(f => f.month === monthIdx);
+        let feeCell = `<td><span class="empty-dot">—</span></td>`;
+        if (fee && fee.amount > 0) {
+            monthSum += fee.amount;
+            feeCell = `<td><span class="pill pill-fee">&#10003; ${formatCellAmount(fee.amount)}</span></td>`;
+        }
+
+        return `
+            <tr>
+                <td class="month-cell">${monthName}</td>
+                ${weekCells}
+                ${feeCell}
+                <td class="month-total">${monthSum > 0 ? formatMoney(monthSum) : '<span class="empty-dot">$0.00</span>'}</td>
+            </tr>
+        `;
+    }).join('');
+
+    const signedActivityText = `${activityShare >= 0 ? '+' : '-'}${formatMoney(Math.abs(activityShare))}`;
+
+    return `<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Reporte Individual - ${escapeHtml(member.name)}${activeAction ? ` (${escapeHtml(activeAction)})` : ''} - ${year}</title>
+    <style>
+        @page {
+            size: letter portrait;
+            margin: 9mm 11mm;
+        }
+        * {
+            box-sizing: border-box;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            height: auto;
+            background: #ffffff;
+            color: #0f172a;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Arial, sans-serif;
+            font-size: 12px;
+            line-height: 1.35;
+        }
+        .sheet {
+            width: 100%;
+            max-width: 780px;
+            margin: 0 auto;
+            padding: 4px 0;
+            break-inside: avoid;
+            page-break-inside: avoid;
+        }
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding-bottom: 14px;
+            border-bottom: 1.5px solid #e2e8f0;
+            margin-bottom: 14px;
+        }
+        .identity {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .avatar {
+            width: 44px;
+            height: 44px;
+            border-radius: 999px;
+            background: linear-gradient(135deg, #4f46e5, #7c3aed);
+            color: #ffffff;
+            font-weight: 800;
+            font-size: 19px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+        .member-name {
+            margin: 0;
+            font-size: 22px;
+            font-weight: 800;
+            color: #0f172a;
+            letter-spacing: -0.02em;
+            line-height: 1.15;
+        }
+        .subtitle-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-top: 3px;
+            font-size: 12.5px;
+            color: #64748b;
+        }
+        .action-badge {
+            display: inline-block;
+            background: #eef2ff;
+            color: #4338ca;
+            border: 1px solid #c7d2fe;
+            border-radius: 999px;
+            padding: 2px 9px;
+            font-size: 11px;
+            font-weight: 700;
+        }
+        .meta-right {
+            text-align: right;
+            font-size: 11.5px;
+            color: #64748b;
+        }
+        .meta-brand {
+            font-weight: 800;
+            color: #4f46e5;
+            font-size: 12.5px;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+        }
+        .hero-box {
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 14px;
+            padding: 15px 18px;
+            text-align: center;
+            margin-bottom: 14px;
+        }
+        .hero-label {
+            font-size: 11px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: #64748b;
+            margin-bottom: 4px;
+        }
+        .hero-amount {
+            font-size: 36px;
+            font-weight: 900;
+            color: #0f172a;
+            letter-spacing: -0.03em;
+            line-height: 1.1;
+        }
+        .hero-formula {
+            margin-top: 6px;
+            font-size: 12px;
+            color: #475569;
+        }
+        .kpi-grid {
+            display: grid;
+            grid-template-columns: repeat(5, 1fr);
+            gap: 8px;
+            margin-bottom: 14px;
+        }
+        .kpi-card {
+            border-radius: 10px;
+            padding: 12px 11px;
+            color: #ffffff;
+        }
+        .kpi-blue { background: #2563eb; }
+        .kpi-purple { background: #9333ea; }
+        .kpi-green { background: #059669; }
+        .kpi-amber { background: #d97706; }
+        .kpi-rose { background: #e11d48; }
+        .kpi-label {
+            font-size: 10.5px;
+            font-weight: 600;
+            opacity: 0.94;
+            margin-bottom: 4px;
+            line-height: 1.2;
+        }
+        .kpi-value {
+            font-size: 17px;
+            font-weight: 800;
+            letter-spacing: -0.02em;
+            font-variant-numeric: tabular-nums;
+        }
+        .table-card {
+            border: 1px solid #e2e8f0;
+            border-radius: 14px;
+            overflow: hidden;
+            margin-bottom: 12px;
+        }
+        .table-header-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px 14px;
+            background: #f8fafc;
+            border-bottom: 1px solid #e2e8f0;
+        }
+        .table-title {
+            font-size: 14px;
+            font-weight: 800;
+            color: #1e293b;
+        }
+        .table-subtitle {
+            font-size: 11.5px;
+            color: #64748b;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        th {
+            background: #f8fafc;
+            color: #64748b;
+            font-size: 11px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+            padding: 9px 7px;
+            border-bottom: 1px solid #e2e8f0;
+            text-align: center;
+        }
+        th:first-child {
+            text-align: left;
+            padding-left: 14px;
+        }
+        th:last-child {
+            text-align: right;
+            padding-right: 14px;
+        }
+        th.raffle-col {
+            background: #faf5ff;
+            color: #7e22ce;
+        }
+        td {
+            padding: 10.5px 7px;
+            border-bottom: 1px solid #f1f5f9;
+            text-align: center;
+            font-variant-numeric: tabular-nums;
+        }
+        tr:last-child td {
+            border-bottom: none;
+        }
+        .month-cell {
+            text-align: left;
+            padding-left: 14px;
+            font-weight: 600;
+            color: #334155;
+            font-size: 13px;
+        }
+        .month-total {
+            text-align: right;
+            padding-right: 14px;
+            font-weight: 700;
+            color: #0f172a;
+            font-size: 13px;
+        }
+        .pill {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 4px 11px;
+            border-radius: 8px;
+            font-size: 12px;
+            font-weight: 700;
+            line-height: 1.15;
+        }
+        .pill-week {
+            background: #d1fae5;
+            color: #047857;
+            border: 1px solid #a7f3d0;
+        }
+        .pill-fee {
+            background: #f3e8ff;
+            color: #7e22ce;
+            border: 1px solid #e9d5ff;
+        }
+        .empty-dot {
+            color: #cbd5e1;
+            font-size: 13px;
+        }
+        tfoot td {
+            background: #f1f5f9;
+            border-top: 1.5px solid #cbd5e1;
+            padding: 11px 7px;
+            font-weight: 800;
+            color: #0f172a;
+            font-size: 12.5px;
+        }
+        tfoot td:first-child {
+            text-align: left;
+            padding-left: 14px;
+        }
+        tfoot td:last-child {
+            text-align: right;
+            padding-right: 10px;
+            color: #312e81;
+        }
+        .footer-note {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 9px;
+            color: #94a3b8;
+            padding-top: 4px;
+            border-top: 1px solid #f1f5f9;
+        }
+    </style>
+</head>
+<body>
+    <div class="sheet">
+        <div class="header">
+            <div class="identity">
+                <div class="avatar">${memberInitial}</div>
+                <div>
+                    <h1 class="member-name">${escapeHtml(member.name)}</h1>
+                    <div class="subtitle-row">
+                        <span>Detalle de Fin de Año ${year}</span>
+                        ${activeAction ? `<span class="action-badge">${escapeHtml(activeAction)}</span>` : ''}
+                    </div>
+                </div>
+            </div>
+            <div class="meta-right">
+                <div class="meta-brand">Banquito App</div>
+                <div>Emitido: ${escapeHtml(generatedDateStr)}</div>
+            </div>
+        </div>
+
+        <div class="hero-box">
+            <div class="hero-label">Total a Recibir (${year})</div>
+            <div class="hero-amount">${formatMoney(totalReceive)}</div>
+            <div class="hero-formula">
+                Ahorro (${formatMoney(totalSavings)}) + Préstamos (${formatMoney(loanShare)}) + Actividades (${formatMoney(activityShare)}) − Gastos (${formatMoney(expenseShare)})
+            </div>
+        </div>
+
+        <div class="kpi-grid">
+            <div class="kpi-card kpi-blue">
+                <div class="kpi-label">Aportes Semanales</div>
+                <div class="kpi-value">${formatMoney(totalWeeklyPaid)}</div>
+            </div>
+            <div class="kpi-card kpi-purple">
+                <div class="kpi-label">Rifas Mensuales</div>
+                <div class="kpi-value">${formatMoney(totalFeesPaid)}</div>
+            </div>
+            <div class="kpi-card kpi-green">
+                <div class="kpi-label">Ganancia Préstamos</div>
+                <div class="kpi-value">+${formatMoney(loanShare)}</div>
+            </div>
+            <div class="kpi-card kpi-amber">
+                <div class="kpi-label">Ganancia Actividades</div>
+                <div class="kpi-value">${signedActivityText}</div>
+            </div>
+            <div class="kpi-card kpi-rose">
+                <div class="kpi-label">Parte de Gastos</div>
+                <div class="kpi-value">-${formatMoney(expenseShare)}</div>
+            </div>
+        </div>
+
+        <div class="table-card">
+            <div class="table-header-bar">
+                <span class="table-title">Historial de Pagos ${year}</span>
+                <span class="table-subtitle">Detalle mensual de aportaciones semanales y rifas</span>
+            </div>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Mes</th>
+                        <th>Sem 1</th>
+                        <th>Sem 2</th>
+                        <th>Sem 3</th>
+                        <th>Sem 4</th>
+                        <th>Sem 5</th>
+                        <th class="raffle-col">Rifa</th>
+                        <th>Total Mes</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${monthRowsHtml}
+                </tbody>
+                <tfoot>
+                    <tr>
+                        <td>TOTAL ANUAL ${year}</td>
+                        <td colspan="5">Aportes Semanales: ${formatMoney(totalWeeklyPaid)}</td>
+                        <td>${formatMoney(totalFeesPaid)}</td>
+                        <td>${formatMoney(totalSavings)}</td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+
+        <div class="footer-note">
+            <span>Banquito App — Reporte Individual del Socio (${year})</span>
+            <span>${escapeHtml(member.name)}${activeAction ? ` · ${escapeHtml(activeAction)}` : ''}</span>
+        </div>
+    </div>
+</body>
+</html>`;
+};
+
+export const printGeneralReport = (input: GeneralReportPrintInput): void => {
+    const html = buildGeneralReportHtml(input);
+    printHtmlDocument(html, `Reporte General Banquito ${input.year}`);
+};
+
+export const printMemberReport = (input: MemberReportPrintInput): void => {
+    const html = buildMemberReportHtml(input);
+    const actionPart = input.actionAlias ? ` - ${input.actionAlias}` : '';
+    printHtmlDocument(html, `Reporte - ${input.member.name}${actionPart} - ${input.year}`);
 };

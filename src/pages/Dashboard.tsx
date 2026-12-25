@@ -88,7 +88,7 @@ const StatCard: React.FC<{ title: string; value: string; icon: any; color: strin
 
 const Dashboard: React.FC = () => {
     const navigate = useNavigate();
-    const { members, weeklyPayments, loans, monthlyFees, activities, memberActivities, currentUser, isLoading } = useBanquito();
+    const { members, weeklyPayments, loans, monthlyFees, activities, memberActivities, expenses, currentUser, isLoading } = useBanquito();
     const [isMembersModalOpen, setIsMembersModalOpen] = React.useState(false);
     const [isSavingsModalOpen, setIsSavingsModalOpen] = React.useState(false);
     const [isLoansModalOpen, setIsLoansModalOpen] = React.useState(false);
@@ -195,27 +195,38 @@ const Dashboard: React.FC = () => {
         return totalRevenue - totalInvestment;
     }, [activities, memberActivities, isSocio, currentUser]);
 
-    // Cash on Hand = Total Savings + Interest Collected + Activity Net Profit - Principal Outstanding
-    // (same formula as GeneralReport's cashOnHand)
-    const cashOnHand = React.useMemo(() => {
-        const totalAssets = totalSavings + interestCollected + activityNetProfit;
-        return totalAssets - principalOutstanding;
-    }, [totalSavings, interestCollected, activityNetProfit, principalOutstanding]);
-
-    const projectedTotal = cashOnHand + pendingLoansAmount + pendingActivitiesAmount;
-
-    const activeLoans = React.useMemo(() => {
-        return filteredLoans.filter(l => l.status !== 'paid').length;
-    }, [filteredLoans]);
-
-
-
     const totalActions = React.useMemo(() => {
         return members.reduce((acc, m) => {
             const actionCount = (m.aliases && m.aliases.length > 0) ? m.aliases.length : 1;
             return acc + actionCount;
         }, 0);
     }, [members]);
+
+    // Operational expenses
+    const totalExpenses = React.useMemo(() => {
+        return expenses.reduce((acc, e) => acc + e.amount, 0);
+    }, [expenses]);
+
+    const applicableExpenses = React.useMemo(() => {
+        if (!isSocio) return totalExpenses;
+        if (totalActions <= 0) return 0;
+        const memberObj = currentUser?.memberId ? members.find(m => m.id === currentUser.memberId) : null;
+        const myActionsCount = memberObj?.aliases && memberObj.aliases.length > 0 ? memberObj.aliases.length : 1;
+        return (totalExpenses / totalActions) * myActionsCount;
+    }, [isSocio, totalExpenses, totalActions, currentUser, members]);
+
+    // Cash on Hand = Total Savings + Interest Collected + Activity Net Profit - Expenses - Principal Outstanding
+    // (same formula as GeneralReport's cashOnHand)
+    const cashOnHand = React.useMemo(() => {
+        const totalAssets = totalSavings + interestCollected + activityNetProfit - applicableExpenses;
+        return totalAssets - principalOutstanding;
+    }, [totalSavings, interestCollected, activityNetProfit, applicableExpenses, principalOutstanding]);
+
+    const projectedTotal = cashOnHand + pendingLoansAmount + pendingActivitiesAmount;
+
+    const activeLoans = React.useMemo(() => {
+        return filteredLoans.filter(l => l.status !== 'paid').length;
+    }, [filteredLoans]);
 
     // Activities with at least one member that hasn't completed all payments
     const pendingActivities = React.useMemo(() => {
@@ -589,7 +600,12 @@ const Dashboard: React.FC = () => {
                         <div className="p-4 bg-emerald-50 rounded-xl border border-emerald-100">
                             <p className="text-sm text-emerald-600 font-medium mb-1">Dinero en Caja (Disponible)</p>
                             <p className="text-2xl font-bold text-emerald-700">${cashOnHand.toFixed(2)}</p>
-                            <p className="text-xs text-emerald-500/80 mt-1">Ahorros + Ganancias − Capital Prestado</p>
+                            <p className="text-xs text-emerald-500/80 mt-1">Ahorros + Ganancias − Gastos − Capital Prestado</p>
+                            {applicableExpenses > 0 && (
+                                <p className="text-xs text-rose-600 font-semibold mt-1">
+                                    Gastos descontados: -${applicableExpenses.toFixed(2)}
+                                </p>
+                            )}
                         </div>
 
                         <div className="p-4 bg-slate-50 rounded-xl border border-slate-100">

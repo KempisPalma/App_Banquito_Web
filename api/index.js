@@ -8,7 +8,7 @@ const PORT = process.env.PORT || 3001;
 
 // Middleware
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '10mb' }));
 
 // Helper for error handling
 const handleError = (res, error) => {
@@ -131,17 +131,44 @@ const transformLoan = (l) => ({
     })) : []
 });
 
+const transformExpense = (e) => ({
+    id: e.id,
+    description: e.description,
+    category: e.category || 'General',
+    amount: parseFloat(e.amount),
+    date: e.date,
+    notes: e.notes || ''
+});
+
+const isMissingTableError = (err, tableName) => {
+    const msg = `${err?.message || ''} ${err?.details || ''} ${err?.hint || ''}`.toLowerCase();
+    return err?.code === 'PGRST205' || err?.code === '42P01' || (msg.includes(tableName) && (msg.includes('does not exist') || msg.includes('could not find') || msg.includes('schema cache')));
+};
+
+const fetchExpensesSafe = async () => {
+    try {
+        return await fetchAllRows(() => supabase.from('expenses').select('*').order('date', { ascending: false }));
+    } catch (err) {
+        if (isMissingTableError(err, 'expenses')) {
+            console.warn('Tabla "expenses" aún no creada en Supabase; devolviendo [].');
+            return [];
+        }
+        throw err;
+    }
+};
+
 // Unified initial load endpoint (reduces 7 Vercel cold-start round-trips to 1)
 app.get('/api/bootstrap', async (req, res) => {
     try {
-        const [members, weeklyPayments, monthlyFees, activities, memberActivities, loans, users] = await Promise.all([
+        const [members, weeklyPayments, monthlyFees, activities, memberActivities, loans, users, expenses] = await Promise.all([
             fetchAllRows(() => supabase.from('members').select('*').order('joined_date', { ascending: true, nullsFirst: true })),
             fetchAllRows(() => supabase.from('weekly_payments').select('*')),
             fetchAllRows(() => supabase.from('monthly_fees').select('*')),
             fetchAllRows(() => supabase.from('activities').select('*')),
             fetchAllRows(() => supabase.from('member_activities').select('*')),
             fetchAllRows(() => supabase.from('loans').select('*, loan_payments (*)')),
-            fetchAllRows(() => supabase.from('users').select('*'))
+            fetchAllRows(() => supabase.from('users').select('*')),
+            fetchExpensesSafe()
         ]);
 
         res.set('Cache-Control', 'no-store');
@@ -152,7 +179,8 @@ app.get('/api/bootstrap', async (req, res) => {
             activities: activities.map(transformActivity),
             memberActivities: memberActivities.map(transformMemberActivity),
             loans: loans.map(transformLoan),
-            users: users.map(transformUser)
+            users: users.map(transformUser),
+            expenses: expenses.map(transformExpense)
         });
     } catch (err) {
         handleError(res, err);
@@ -1167,147 +1195,382 @@ app.get('/api/health', async (req, res) => {
     }
 });
 
-// ==================== ADMIN MIGRATION / IMPORT ROUTES ====================
+// ==================== EXPENSES ROUTES ====================
 
-app.post('/api/admin/import', async (req, res) => {
-    const { members, users, activities, loans, weeklyPayments, monthlyFees, memberActivities } = req.body;
+app.get('/api/expenses', async (req, res) => {
+    try {
+        const expenses = await fetchExpensesSafe();
+        res.json(expenses.map(transformExpense));
+    } catch (err) {
+        handleError(res, err);
+    }
+});
+
+app.post('/api/expenses', async (req, res) => {
+    const { description, category, amount, date, notes } = req.body;
+    const parsedAmount = Number(amount);
+
+    if (!description || !String(description).trim() || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+        return res.status(400).json({ success: false, error: 'Descripción y monto mayor a 0 son obligatorios.' });
+    }
+
+    const id = uuidv4();
+    const finalDate = date || new Date().toISOString();
+    const cleanDesc = String(description).trim();
+    const cleanCategory = category ? String(category).trim() : 'General';
+    const cleanNotes = notes ? String(notes).trim() : null;
 
     try {
-        // 1. Members
-        if (members && members.length > 0) {
+        const { error } = await supabase
+            .from('expenses')
+            .insert({
+                id,
+                description: cleanDesc,
+                category: cleanCategory,
+                amount: parsedAmount,
+                date: finalDate,
+                notes: cleanNotes
+            });
+
+        if (error) {
+            if (isMissingTableError(error, 'expenses')) {
+                return res.status(503).json({
+                    success: false,
+                    error: 'La tabla "expenses" aún no existe en Supabase. Ejecuta el SQL de creación de tabla para guardar gastos.'
+                });
+            }
+            throw error;
+        }
+
+        res.json({
+            id,
+            description: cleanDesc,
+            category: cleanCategory,
+            amount: parsedAmount,
+            date: finalDate,
+            notes: cleanNotes || ''
+        });
+    } catch (err) {
+        handleError(res, err);
+    }
+});
+
+app.put('/api/expenses/:id', async (req, res) => {
+    const { id } = req.params;
+    const { description, category, amount, date, notes } = req.body;
+    const parsedAmount = Number(amount);
+
+    if (!description || !String(description).trim() || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+        return res.status(400).json({ success: false, error: 'Descripción y monto mayor a 0 son obligatorios.' });
+    }
+
+    try {
+        const { error } = await supabase
+            .from('expenses')
+            .update({
+                description: String(description).trim(),
+                category: category ? String(category).trim() : 'General',
+                amount: parsedAmount,
+                date: date || new Date().toISOString(),
+                notes: notes ? String(notes).trim() : null
+            })
+            .eq('id', id);
+
+        if (error) {
+            if (isMissingTableError(error, 'expenses')) {
+                return res.status(503).json({
+                    success: false,
+                    error: 'La tabla "expenses" aún no existe en Supabase.'
+                });
+            }
+            throw error;
+        }
+
+        res.json({ success: true });
+    } catch (err) {
+        handleError(res, err);
+    }
+});
+
+app.delete('/api/expenses/:id', async (req, res) => {
+    try {
+        const { error } = await supabase.from('expenses').delete().eq('id', req.params.id);
+        if (error) {
+            if (isMissingTableError(error, 'expenses')) {
+                return res.status(503).json({
+                    success: false,
+                    error: 'La tabla "expenses" aún no existe en Supabase.'
+                });
+            }
+            throw error;
+        }
+        res.json({ success: true });
+    } catch (err) {
+        handleError(res, err);
+    }
+});
+
+// ==================== ADMIN MIGRATION / IMPORT ROUTES ====================
+
+const UPSERT_CHUNK_SIZE = 500;
+
+const upsertInChunks = async (table, rows, options) => {
+    for (let i = 0; i < rows.length; i += UPSERT_CHUNK_SIZE) {
+        const chunk = rows.slice(i, i + UPSERT_CHUNK_SIZE);
+        const { error } = options
+            ? await supabase.from(table).upsert(chunk, options)
+            : await supabase.from(table).upsert(chunk);
+        if (error) throw error;
+    }
+};
+
+const pruneMissingRows = async (table, keepIds, { ignoreMissing = false, protectedIds = null } = {}) => {
+    let existing = [];
+    try {
+        existing = await fetchAllRows(() => supabase.from(table).select('id'));
+    } catch (err) {
+        if (ignoreMissing && isMissingTableError(err, table)) {
+            return;
+        }
+        throw err;
+    }
+
+    const keepSet = new Set(keepIds);
+    const toDelete = existing
+        .map(row => row.id)
+        .filter(id => !keepSet.has(id) && (!protectedIds || !protectedIds.has(id)));
+
+    for (let i = 0; i < toDelete.length; i += UPSERT_CHUNK_SIZE) {
+        const chunk = toDelete.slice(i, i + UPSERT_CHUNK_SIZE);
+        const { error } = await supabase.from(table).delete().in('id', chunk);
+        if (error) throw error;
+    }
+};
+
+app.post('/api/admin/import', async (req, res) => {
+    const body = req.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return res.status(400).json({ success: false, error: 'El archivo JSON no contiene un objeto de respaldo válido.' });
+    }
+
+    const { members, users, activities, loans, weeklyPayments, monthlyFees, memberActivities, expenses } = body;
+    const collections = { members, users, activities, loans, weeklyPayments, monthlyFees, memberActivities, expenses };
+
+    for (const [key, val] of Object.entries(collections)) {
+        if (val !== undefined && !Array.isArray(val)) {
+            return res.status(400).json({ success: false, error: `Formato inválido en "${key}": se esperaba una lista.` });
+        }
+    }
+
+    const hasAnyCollection = Object.values(collections).some(Array.isArray);
+    if (!hasAnyCollection) {
+        return res.status(400).json({ success: false, error: 'El archivo JSON no contiene datos reconocibles de Banquito.' });
+    }
+
+    try {
+        // 1. Upsert parent collections first
+        if (Array.isArray(members) && members.length > 0) {
             const membersToUpsert = members.map(m => ({
                 id: m.id,
                 name: m.name,
-                cedula: m.cedula,
-                aliases: typeof m.aliases === 'string' ? JSON.parse(m.aliases) : (m.aliases || []),
-                phone: m.phone,
-                active: m.active,
+                cedula: m.cedula ?? null,
+                aliases: typeof m.aliases === 'string' ? parseJsonArray(m.aliases) : (m.aliases || []),
+                phone: m.phone ?? null,
+                active: m.active !== undefined ? m.active : true,
                 joined_date: m.joinedDate || m.joined_date || new Date().toISOString()
             }));
-            const { error: errMembers } = await supabase.from('members').upsert(membersToUpsert);
-            if (errMembers) throw errMembers;
+            await upsertInChunks('members', membersToUpsert);
         }
 
-        // 2. Users
-        if (users && users.length > 0) {
-            const usersToUpsert = users.map(u => ({
-                id: u.id,
-                username: u.username,
-                password: u.password,
-                name: u.name,
-                role: u.role,
-                member_id: u.memberId || u.member_id,
-                permissions: typeof u.permissions === 'string' ? JSON.parse(u.permissions) : (u.permissions || []),
-                active: u.active
-            }));
-            const { error: errUsers } = await supabase.from('users').upsert(usersToUpsert);
-            if (errUsers) throw errUsers;
+        if (Array.isArray(users) && users.length > 0) {
+            const usersToUpsert = users
+                .filter(u => u && u.id && u.username && u.password)
+                .map(u => ({
+                    id: u.id,
+                    username: u.username,
+                    password: u.password,
+                    name: u.name ?? u.username,
+                    role: u.role || 'user',
+                    member_id: u.memberId ?? u.member_id ?? null,
+                    permissions: typeof u.permissions === 'string' ? parseJsonArray(u.permissions) : (u.permissions || []),
+                    active: u.active !== undefined ? u.active : true
+                }));
+            if (usersToUpsert.length > 0) {
+                await upsertInChunks('users', usersToUpsert);
+            }
         }
 
-        // 3. Activities
-        if (activities && activities.length > 0) {
+        if (Array.isArray(activities) && activities.length > 0) {
             const activitiesToUpsert = activities.map(a => ({
                 id: a.id,
                 name: a.name,
                 date: a.date,
-                description: a.description,
-                ticket_price: a.ticketPrice || a.ticket_price,
-                total_tickets_per_member: a.totalTicketsPerMember || a.total_tickets_per_member,
-                investment: a.investment
+                description: a.description ?? '',
+                ticket_price: a.ticketPrice ?? a.ticket_price ?? 0,
+                total_tickets_per_member: a.totalTicketsPerMember ?? a.total_tickets_per_member ?? 10,
+                investment: a.investment ?? null
             }));
-            const { error: errActivities } = await supabase.from('activities').upsert(activitiesToUpsert);
-            if (errActivities) throw errActivities;
+            await upsertInChunks('activities', activitiesToUpsert);
         }
 
-        // 4. Loans & Payments inside Loans
-        if (loans && loans.length > 0) {
+        if (Array.isArray(loans) && loans.length > 0) {
             const loansToUpsert = loans.map(l => ({
                 id: l.id,
-                member_id: l.memberId || l.member_id,
-                action_alias: l.actionAlias || l.action_alias,
-                client_name: l.clientName || l.client_name,
-                borrower_type: l.borrowerType || l.borrower_type,
-                amount: l.amount,
-                interest_rate: l.interestRate || l.interest_rate,
-                start_date: l.startDate || l.start_date,
-                end_date: l.endDate || l.end_date,
-                status: l.status,
-                pending_principal: l.pendingPrincipal !== undefined ? l.pendingPrincipal : l.pending_principal,
-                pending_interest: l.pendingInterest !== undefined ? l.pendingInterest : l.pending_interest,
-                last_payment_date: l.lastPaymentDate || l.last_payment_date,
-                next_due_date: l.nextDueDate || l.next_due_date
+                member_id: l.memberId ?? l.member_id ?? null,
+                action_alias: l.actionAlias ?? l.action_alias ?? null,
+                client_name: l.clientName ?? l.client_name ?? null,
+                borrower_type: l.borrowerType ?? l.borrower_type ?? 'member',
+                amount: l.amount ?? 0,
+                interest_rate: l.interestRate ?? l.interest_rate ?? 0,
+                start_date: l.startDate ?? l.start_date,
+                end_date: l.endDate ?? l.end_date,
+                status: l.status || 'active',
+                pending_principal: l.pendingPrincipal ?? l.pending_principal ?? l.amount ?? 0,
+                pending_interest: l.pendingInterest ?? l.pending_interest ?? 0,
+                last_payment_date: l.lastPaymentDate ?? l.last_payment_date ?? null,
+                next_due_date: l.nextDueDate ?? l.next_due_date ?? null
             }));
-            const { error: errLoans } = await supabase.from('loans').upsert(loansToUpsert);
-            if (errLoans) throw errLoans;
+            await upsertInChunks('loans', loansToUpsert);
+        }
 
-            // Extract payments from loans
-            let allLoanPayments = [];
+        // 2. Sync child collections (prune obsolete IDs first to prevent UNIQUE constraint collisions)
+        if (Array.isArray(loans)) {
+            const allLoanPayments = [];
             loans.forEach(l => {
-                if (l.payments && l.payments.length > 0) {
-                    allLoanPayments = [...allLoanPayments, ...l.payments.map(p => ({
-                        id: p.id,
-                        loan_id: p.loanId || p.loan_id || l.id,
-                        amount: p.amount,
-                        payment_type: p.paymentType || p.payment_type,
-                        date: p.date
-                    }))];
+                if (Array.isArray(l.payments) && l.payments.length > 0) {
+                    l.payments.forEach(p => {
+                        if (p && p.id) {
+                            allLoanPayments.push({
+                                id: p.id,
+                                loan_id: p.loanId ?? p.loan_id ?? l.id,
+                                amount: p.amount ?? 0,
+                                payment_type: p.paymentType ?? p.payment_type ?? 'principal',
+                                date: p.date
+                            });
+                        }
+                    });
                 }
             });
-
+            await pruneMissingRows('loan_payments', allLoanPayments.map(p => p.id));
             if (allLoanPayments.length > 0) {
-                const { error: errLP } = await supabase.from('loan_payments').upsert(allLoanPayments);
-                if (errLP) console.error("Error upserting loan payments", errLP); // Log but continue
+                await upsertInChunks('loan_payments', allLoanPayments);
             }
         }
 
-        // 5. Weekly Payments
-        if (weeklyPayments && weeklyPayments.length > 0) {
+        if (Array.isArray(weeklyPayments)) {
             const wpToUpsert = weeklyPayments.map(p => ({
                 id: p.id,
-                member_id: p.memberId || p.member_id,
-                action_alias: p.actionAlias || p.action_alias,
+                member_id: p.memberId ?? p.member_id,
+                action_alias: p.actionAlias ?? p.action_alias ?? null,
                 year: p.year,
                 month: p.month,
                 week: p.week,
-                amount: p.amount,
+                amount: p.amount ?? 0,
                 date: p.date
             }));
-            const { error: errWP } = await supabase.from('weekly_payments').upsert(wpToUpsert);
-            if (errWP) throw errWP;
+            await pruneMissingRows('weekly_payments', wpToUpsert.map(p => p.id));
+            if (wpToUpsert.length > 0) {
+                await upsertInChunks('weekly_payments', wpToUpsert);
+            }
         }
 
-        // 6. Monthly Fees
-        if (monthlyFees && monthlyFees.length > 0) {
+        if (Array.isArray(monthlyFees)) {
             const mfToUpsert = monthlyFees.map(f => ({
                 id: f.id,
-                member_id: f.memberId || f.member_id,
-                action_alias: f.actionAlias || f.action_alias,
+                member_id: f.memberId ?? f.member_id,
+                action_alias: f.actionAlias ?? f.action_alias ?? null,
                 year: f.year,
                 month: f.month,
-                amount: f.amount,
+                amount: f.amount ?? 0,
                 date: f.date
             }));
-            const { error: errMF } = await supabase.from('monthly_fees').upsert(mfToUpsert);
-            if (errMF) throw errMF;
+            await pruneMissingRows('monthly_fees', mfToUpsert.map(f => f.id));
+            if (mfToUpsert.length > 0) {
+                await upsertInChunks('monthly_fees', mfToUpsert);
+            }
         }
 
-        // 7. Member Activities
-        if (memberActivities && memberActivities.length > 0) {
+        if (Array.isArray(memberActivities)) {
             const maToUpsert = memberActivities.map(ma => ({
                 id: ma.id,
-                activity_id: ma.activityId || ma.activity_id,
-                member_id: ma.memberId || ma.member_id,
-                action_alias: ma.actionAlias || ma.action_alias,
-                tickets_sold: ma.ticketsSold !== undefined ? ma.ticketsSold : ma.tickets_sold,
-                tickets_returned: ma.ticketsReturned !== undefined ? ma.ticketsReturned : ma.tickets_returned,
-                amount_paid: ma.amountPaid !== undefined ? ma.amountPaid : ma.amount_paid,
-                fully_paid: ma.fullyPaid !== undefined ? ma.fullyPaid : ma.fully_paid
+                activity_id: ma.activityId ?? ma.activity_id,
+                member_id: ma.memberId ?? ma.member_id,
+                action_alias: ma.actionAlias ?? ma.action_alias ?? null,
+                tickets_sold: ma.ticketsSold ?? ma.tickets_sold ?? 0,
+                tickets_returned: ma.ticketsReturned ?? ma.tickets_returned ?? 0,
+                amount_paid: ma.amountPaid ?? ma.amount_paid ?? 0,
+                fully_paid: ma.fullyPaid ?? ma.fully_paid ?? false
             }));
-            const { error: errMA } = await supabase.from('member_activities').upsert(maToUpsert);
-            if (errMA) throw errMA;
+            await pruneMissingRows('member_activities', maToUpsert.map(ma => ma.id));
+            if (maToUpsert.length > 0) {
+                await upsertInChunks('member_activities', maToUpsert);
+            }
         }
 
-        res.json({ success: true, message: "Data imported successfully" });
+        if (Array.isArray(expenses)) {
+            const expensesToUpsert = expenses.map(e => ({
+                id: e.id,
+                description: e.description,
+                category: e.category || 'General',
+                amount: e.amount ?? 0,
+                date: e.date,
+                notes: e.notes ?? null
+            }));
+            await pruneMissingRows('expenses', expensesToUpsert.map(e => e.id), { ignoreMissing: expensesToUpsert.length === 0 });
+            if (expensesToUpsert.length > 0) {
+                try {
+                    await upsertInChunks('expenses', expensesToUpsert);
+                } catch (errExp) {
+                    if (isMissingTableError(errExp, 'expenses')) {
+                        return res.status(400).json({
+                            success: false,
+                            error: 'La tabla "expenses" no existe aún en Supabase; créala antes de restaurar gastos.'
+                        });
+                    }
+                    throw errExp;
+                }
+            }
+        }
+
+        // 3. Prune obsolete parent rows (now that child rows were synced/cleaned)
+        if (Array.isArray(loans)) {
+            await pruneMissingRows('loans', loans.map(l => l.id).filter(Boolean));
+        }
+        if (Array.isArray(activities)) {
+            await pruneMissingRows('activities', activities.map(a => a.id).filter(Boolean));
+        }
+        if (Array.isArray(members)) {
+            // Keep any member still referenced by users or remaining loans to satisfy FK constraints
+            const [existingUsers, existingLoans] = await Promise.all([
+                fetchAllRows(() => supabase.from('users').select('member_id')),
+                fetchAllRows(() => supabase.from('loans').select('member_id'))
+            ]);
+            const protectedMemberIds = new Set(
+                [...existingUsers, ...existingLoans]
+                    .map(row => row.member_id)
+                    .filter(Boolean)
+            );
+            await pruneMissingRows(
+                'members',
+                members.map(m => m.id).filter(Boolean),
+                { protectedIds: protectedMemberIds }
+            );
+        }
+
+        res.json({
+            success: true,
+            message: 'Copia de seguridad restaurada correctamente',
+            restored: {
+                members: Array.isArray(members) ? members.length : 0,
+                users: Array.isArray(users) ? users.length : 0,
+                loans: Array.isArray(loans) ? loans.length : 0,
+                weeklyPayments: Array.isArray(weeklyPayments) ? weeklyPayments.length : 0,
+                monthlyFees: Array.isArray(monthlyFees) ? monthlyFees.length : 0,
+                activities: Array.isArray(activities) ? activities.length : 0,
+                memberActivities: Array.isArray(memberActivities) ? memberActivities.length : 0,
+                expenses: Array.isArray(expenses) ? expenses.length : 0
+            }
+        });
     } catch (err) {
         handleError(res, err);
     }
