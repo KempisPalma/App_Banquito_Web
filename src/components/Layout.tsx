@@ -1,10 +1,54 @@
 import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, Users, DollarSign, Gift, CreditCard, Receipt, Menu, X, Bell, Search, ChevronLeft, ChevronRight, Clock, Settings, Download, Upload, LogOut, Shield, FileText, Info, AlertTriangle, CheckCircle, AlertCircle } from 'lucide-react';
+import { LayoutDashboard, Users, DollarSign, Gift, CreditCard, Receipt, Menu, X, Bell, Search, ChevronLeft, ChevronRight, Clock, Settings, Download, Upload, LogOut, Shield, FileText, Info, AlertTriangle, CheckCircle, AlertCircle, Database, Loader2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import clsx from 'clsx';
 import { useBanquito } from '../context/BanquitoContext';
 import { useNotifications } from '../hooks/useNotifications';
+
+interface BackupSummary {
+    exportDate: string | null;
+    referenceName?: string | null;
+    members: number;
+    loans: number;
+    weeklyPayments: number;
+    monthlyFees: number;
+    activities: number;
+    expenses: number | null;
+    users: number | null;
+}
+
+type RestoreModalState =
+    | { stage: 'backup-form'; referenceName: string }
+    | { stage: 'backup-success'; fileName: string; referenceName: string }
+    | { stage: 'confirm'; fileName: string; data: Record<string, unknown>; summary: BackupSummary }
+    | { stage: 'progress'; fileName: string; progress: number; statusText: string }
+    | { stage: 'success'; fileName: string; summary: BackupSummary }
+    | { stage: 'error'; title: string; message: string }
+    | null;
+
+const sanitizeReferenceSlug = (value: string): string => {
+    return value
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9\s-_]/g, '')
+        .replace(/[\s_]+/g, '-')
+        .replace(/-+/g, '-')
+        .replace(/^-|-$/g, '');
+};
+
+const buildBackupFilename = (date: Date, referenceName: string): string => {
+    const yyyy = date.getFullYear();
+    const mm = String(date.getMonth() + 1).padStart(2, '0');
+    const dd = String(date.getDate()).padStart(2, '0');
+    const hh = String(date.getHours()).padStart(2, '0');
+    const min = String(date.getMinutes()).padStart(2, '0');
+    const slug = sanitizeReferenceSlug(referenceName);
+    const refPart = slug ? `-${slug}` : '';
+    return `banquito-backup-${yyyy}-${mm}-${dd}-${hh}-${min}${refPart}.json`;
+};
 
 const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const location = useLocation();
@@ -16,7 +60,8 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const [isSidebarCollapsed, setIsSidebarCollapsed] = React.useState(false);
     const [isNotificationOpen, setIsNotificationOpen] = React.useState(false);
     const [isSettingsOpen, setIsSettingsOpen] = React.useState(false);
-    const [isRestoring, setIsRestoring] = React.useState(false);
+    const [restoreModal, setRestoreModal] = React.useState<RestoreModalState>(null);
+    const isRestoring = restoreModal?.stage === 'progress';
     const [searchQuery, setSearchQuery] = React.useState('');
     const [isSearchOpen, setIsSearchOpen] = React.useState(false);
     const [isProfileModalOpen, setIsProfileModalOpen] = React.useState(false);
@@ -157,15 +202,35 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     };
 
     const handleExportData = () => {
+        setIsSettingsOpen(false);
         if (isLoading) {
-            alert('Espera un momento a que terminen de cargar todos los datos antes de crear la copia de seguridad.');
+            setRestoreModal({
+                stage: 'error',
+                title: 'Datos aún cargando',
+                message: 'Espera unos segundos a que terminen de cargar todos los datos antes de crear la copia de seguridad.'
+            });
             return;
         }
+
+        setRestoreModal({
+            stage: 'backup-form',
+            referenceName: ''
+        });
+    };
+
+    const handleConfirmCreateBackup = (e?: React.FormEvent) => {
+        e?.preventDefault();
+        if (restoreModal?.stage !== 'backup-form') return;
+
+        const trimmedRef = restoreModal.referenceName.trim();
+        const now = new Date();
+        const fileName = buildBackupFilename(now, trimmedRef);
 
         const data = {
             backupVersion: 2,
             appName: 'Banquito App',
-            exportDate: new Date().toISOString(),
+            referenceName: trimmedRef || null,
+            exportDate: now.toISOString(),
             members,
             users,
             loans,
@@ -180,12 +245,17 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `banquito-backup-${new Date().toISOString().split('T')[0]}.json`;
+        a.download = fileName;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
-        setIsSettingsOpen(false);
+
+        setRestoreModal({
+            stage: 'backup-success',
+            fileName,
+            referenceName: trimmedRef
+        });
     };
 
     const handleImportData = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -194,54 +264,120 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         if (!file || isRestoring) return;
 
         const reader = new FileReader();
-        reader.onload = async (e) => {
+        reader.onload = (e) => {
             try {
                 const parsed = JSON.parse(e.target?.result as string);
                 if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-                    alert('❌ El archivo seleccionado no es una copia de seguridad válida de Banquito.');
+                    setRestoreModal({
+                        stage: 'error',
+                        title: 'Archivo no válido',
+                        message: 'El archivo seleccionado no es una copia de seguridad válida de Banquito.'
+                    });
                     return;
                 }
 
                 const keys = ['members', 'users', 'loans', 'weeklyPayments', 'monthlyFees', 'activities', 'memberActivities', 'expenses'];
                 const hasBackupArrays = keys.some(key => Array.isArray(parsed[key]));
                 if (!hasBackupArrays) {
-                    alert('❌ El archivo JSON no contiene tablas válidas de Banquito.');
+                    setRestoreModal({
+                        stage: 'error',
+                        title: 'Respaldo incompleto',
+                        message: 'El archivo JSON no contiene tablas reconocibles de Banquito.'
+                    });
                     return;
                 }
 
-                const summaryLines = [
-                    parsed.exportDate ? `• Fecha de copia: ${new Date(parsed.exportDate).toLocaleString('es-EC')}` : null,
-                    `• Socios: ${Array.isArray(parsed.members) ? parsed.members.length : 0}`,
-                    `• Préstamos: ${Array.isArray(parsed.loans) ? parsed.loans.length : 0}`,
-                    `• Pagos semanales: ${Array.isArray(parsed.weeklyPayments) ? parsed.weeklyPayments.length : 0}`,
-                    `• Rifas mensuales: ${Array.isArray(parsed.monthlyFees) ? parsed.monthlyFees.length : 0}`,
-                    `• Actividades: ${Array.isArray(parsed.activities) ? parsed.activities.length : 0}`,
-                    Array.isArray(parsed.expenses) ? `• Gastos: ${parsed.expenses.length}` : '• Gastos: (no incluidos en esta copia; se conservarán los actuales)',
-                    Array.isArray(parsed.users) ? `• Usuarios: ${parsed.users.length}` : null,
-                ].filter(Boolean).join('\n');
+                const summary: BackupSummary = {
+                    exportDate: parsed.exportDate ? new Date(parsed.exportDate).toLocaleString('es-EC') : null,
+                    referenceName: typeof parsed.referenceName === 'string' && parsed.referenceName.trim() ? parsed.referenceName.trim() : null,
+                    members: Array.isArray(parsed.members) ? parsed.members.length : 0,
+                    loans: Array.isArray(parsed.loans) ? parsed.loans.length : 0,
+                    weeklyPayments: Array.isArray(parsed.weeklyPayments) ? parsed.weeklyPayments.length : 0,
+                    monthlyFees: Array.isArray(parsed.monthlyFees) ? parsed.monthlyFees.length : 0,
+                    activities: Array.isArray(parsed.activities) ? parsed.activities.length : 0,
+                    expenses: Array.isArray(parsed.expenses) ? parsed.expenses.length : null,
+                    users: Array.isArray(parsed.users) ? parsed.users.length : null,
+                };
 
-                const confirmed = window.confirm(
-                    `¿Deseas restaurar esta copia de seguridad?\n\n${summaryLines}\n\nSe reemplazarán los registros de las tablas incluidas en este respaldo por los valores del archivo.`
-                );
-                if (!confirmed) return;
-
-                setIsRestoring(true);
-                const result = await importBackup(parsed);
-                setIsRestoring(false);
-
-                if (result.success) {
-                    alert('✅ Copia de seguridad restaurada correctamente. La página se recargará.');
-                    window.location.reload();
-                } else {
-                    alert(`❌ Error al restaurar la copia de seguridad: ${result.error || 'Verifica la conexión con el servidor.'}`);
-                }
+                setRestoreModal({
+                    stage: 'confirm',
+                    fileName: file.name,
+                    data: parsed as Record<string, unknown>,
+                    summary
+                });
             } catch {
-                setIsRestoring(false);
-                alert('❌ Error al leer el archivo. Verifica que sea un archivo .json válido.');
+                setRestoreModal({
+                    stage: 'error',
+                    title: 'Error al leer el archivo',
+                    message: 'No se pudo interpretar el archivo seleccionado. Verifica que sea un .json válido.'
+                });
             }
         };
         reader.readAsText(file);
         setIsSettingsOpen(false);
+    };
+
+    const handleConfirmRestore = async () => {
+        if (restoreModal?.stage !== 'confirm') return;
+        const { fileName, data, summary } = restoreModal;
+
+        setRestoreModal({
+            stage: 'progress',
+            fileName,
+            progress: 18,
+            statusText: 'Preparando y enviando copia de seguridad al servidor...'
+        });
+
+        const stepTimers = [
+            window.setTimeout(() => {
+                setRestoreModal(prev => prev?.stage === 'progress'
+                    ? { ...prev, progress: 52, statusText: 'Sincronizando socios, préstamos y pagos en Supabase...' }
+                    : prev
+                );
+            }, 650),
+            window.setTimeout(() => {
+                setRestoreModal(prev => prev?.stage === 'progress'
+                    ? { ...prev, progress: 82, statusText: 'Verificando actividades, gastos y estado final...' }
+                    : prev
+                );
+            }, 1600),
+            window.setTimeout(() => {
+                setRestoreModal(prev => prev?.stage === 'progress'
+                    ? { ...prev, progress: 92, statusText: 'Finalizando restauración y recargando datos...' }
+                    : prev
+                );
+            }, 3000)
+        ];
+
+        try {
+            const result = await importBackup(data);
+            stepTimers.forEach(t => window.clearTimeout(t));
+
+            if (result.success) {
+                setRestoreModal({
+                    stage: 'progress',
+                    fileName,
+                    progress: 100,
+                    statusText: '¡Restauración completada!'
+                });
+                window.setTimeout(() => {
+                    setRestoreModal({ stage: 'success', fileName, summary });
+                }, 320);
+            } else {
+                setRestoreModal({
+                    stage: 'error',
+                    title: 'Error al restaurar la copia',
+                    message: result.error || 'No se pudo completar la restauración. Verifica la conexión con el servidor.'
+                });
+            }
+        } catch {
+            stepTimers.forEach(t => window.clearTimeout(t));
+            setRestoreModal({
+                stage: 'error',
+                title: 'Error de conexión',
+                message: 'Ocurrió un problema de red al intentar restaurar la copia de seguridad.'
+            });
+        }
     };
 
     // Profile Modal Component
@@ -862,6 +998,323 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                                                     </div>
                                                 </div>
                                             ))}
+                                        </div>
+                                    )}
+                                </div>
+                            </motion.div>
+                        </>
+                    )}
+                </AnimatePresence>
+
+                <AnimatePresence>
+                    {restoreModal && (
+                        <>
+                            <motion.div
+                                initial={{ opacity: 0 }}
+                                animate={{ opacity: 1 }}
+                                exit={{ opacity: 0 }}
+                                onClick={() => {
+                                    if (restoreModal.stage !== 'progress') {
+                                        setRestoreModal(null);
+                                    }
+                                }}
+                                className="fixed inset-0 bg-slate-900/45 backdrop-blur-sm z-[70]"
+                            />
+                            <motion.div
+                                initial={{ opacity: 0, scale: 0.94, y: 16 }}
+                                animate={{ opacity: 1, scale: 1, y: 0 }}
+                                exit={{ opacity: 0, scale: 0.94, y: 16 }}
+                                transition={{ type: 'spring', duration: 0.35, bounce: 0.18 }}
+                                className="fixed inset-0 z-[70] flex items-center justify-center p-4 pointer-events-none"
+                            >
+                                <div className="bg-white rounded-3xl shadow-2xl border border-slate-100 w-full max-w-lg overflow-hidden pointer-events-auto">
+                                    {restoreModal.stage === 'backup-form' && (
+                                        <form onSubmit={handleConfirmCreateBackup}>
+                                            <div className="px-6 pt-6 pb-5 bg-gradient-to-br from-indigo-50 via-white to-blue-50/70 border-b border-slate-100">
+                                                <div className="flex items-start justify-between gap-4">
+                                                    <div className="flex items-center gap-3.5">
+                                                        <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 to-blue-600 flex items-center justify-center text-white shadow-lg shadow-indigo-500/25 shrink-0">
+                                                            <Download size={24} />
+                                                        </div>
+                                                        <div>
+                                                            <h3 className="text-lg font-extrabold text-slate-900 leading-tight">
+                                                                Crear Copia de Seguridad
+                                                            </h3>
+                                                            <p className="text-xs text-slate-500 mt-1">
+                                                                Agrega un nombre de referencia para identificar por qué hiciste este respaldo.
+                                                            </p>
+                                                        </div>
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setRestoreModal(null)}
+                                                        className="p-1.5 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors"
+                                                    >
+                                                        <X size={18} />
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            <div className="p-6 space-y-4">
+                                                <div>
+                                                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                                                        Nombre de referencia (opcional)
+                                                    </label>
+                                                    <input
+                                                        type="text"
+                                                        autoFocus
+                                                        maxLength={60}
+                                                        value={restoreModal.referenceName}
+                                                        onChange={(e) => setRestoreModal({ stage: 'backup-form', referenceName: e.target.value })}
+                                                        placeholder="Ej: cierre diciembre, antes de editar préstamos"
+                                                        className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50/70 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-500 transition-all"
+                                                    />
+                                                </div>
+
+                                                <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3.5">
+                                                    <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+                                                        Nombre del archivo que se descargará
+                                                    </p>
+                                                    <p className="text-xs font-mono font-semibold text-indigo-700 break-all">
+                                                        {buildBackupFilename(new Date(), restoreModal.referenceName)}
+                                                    </p>
+                                                </div>
+
+                                                <div className="grid grid-cols-4 gap-2 text-center">
+                                                    {[
+                                                        { label: 'Socios', value: members.length },
+                                                        { label: 'Préstamos', value: loans.length },
+                                                        { label: 'Pagos', value: weeklyPayments.length + monthlyFees.length },
+                                                        { label: 'Gastos', value: expenses.length },
+                                                    ].map(item => (
+                                                        <div key={item.label} className="bg-indigo-50/60 border border-indigo-100 rounded-xl px-2 py-2">
+                                                            <p className="text-[10px] font-medium text-indigo-600">{item.label}</p>
+                                                            <p className="text-sm font-extrabold text-indigo-950 tabular-nums">{item.value}</p>
+                                                        </div>
+                                                    ))}
+                                                </div>
+
+                                                <div className="flex items-center justify-end gap-2.5 pt-1">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setRestoreModal(null)}
+                                                        className="px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100 transition-colors"
+                                                    >
+                                                        Cancelar
+                                                    </button>
+                                                    <button
+                                                        type="submit"
+                                                        className="px-5 py-2.5 rounded-xl text-sm font-bold text-white bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 shadow-lg shadow-indigo-500/25 transition-all flex items-center gap-2"
+                                                    >
+                                                        <Download size={16} />
+                                                        Descargar Copia (.json)
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </form>
+                                    )}
+
+                                    {restoreModal.stage === 'backup-success' && (
+                                        <div className="p-7 text-center space-y-5">
+                                            <div className="mx-auto w-16 h-16 rounded-2xl bg-gradient-to-br from-indigo-500 to-blue-600 flex items-center justify-center text-white shadow-xl shadow-indigo-500/30">
+                                                <CheckCircle size={32} />
+                                            </div>
+                                            <div>
+                                                <h3 className="text-2xl font-black text-slate-900 tracking-tight">
+                                                    ¡Copia de Seguridad Creada!
+                                                </h3>
+                                                {restoreModal.referenceName && (
+                                                    <p className="text-xs font-semibold text-indigo-600 mt-1">
+                                                        Referencia: {restoreModal.referenceName}
+                                                    </p>
+                                                )}
+                                                <p className="text-xs font-mono text-slate-500 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2 mt-3 break-all">
+                                                    {restoreModal.fileName}
+                                                </p>
+                                            </div>
+                                            <button
+                                                onClick={() => setRestoreModal(null)}
+                                                className="w-full py-2.5 px-5 rounded-2xl text-sm font-bold text-white bg-slate-900 hover:bg-slate-800 transition-colors"
+                                            >
+                                                Aceptar
+                                            </button>
+                                        </div>
+                                    )}
+
+                                    {restoreModal.stage === 'confirm' && (
+                                        <>
+                                            <div className="px-6 pt-6 pb-5 bg-gradient-to-br from-indigo-50 via-white to-emerald-50/70 border-b border-slate-100">
+                                                <div className="flex items-start justify-between gap-4">
+                                                    <div className="flex items-center gap-3.5">
+                                                        <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center text-white shadow-lg shadow-indigo-500/25 shrink-0">
+                                                            <Database size={24} />
+                                                        </div>
+                                                        <div>
+                                                            <h3 className="text-lg font-extrabold text-slate-900 leading-tight">
+                                                                Restaurar Copia de Seguridad
+                                                            </h3>
+                                                            <p className="text-xs text-slate-500 mt-1 break-all">
+                                                                Archivo: <span className="font-semibold text-slate-700">{restoreModal.fileName}</span>
+                                                            </p>
+                                                            {restoreModal.summary.referenceName && (
+                                                                <p className="text-[11px] text-emerald-700 font-semibold mt-0.5">
+                                                                    Referencia: {restoreModal.summary.referenceName}
+                                                                </p>
+                                                            )}
+                                                            {restoreModal.summary.exportDate && (
+                                                                <p className="text-[11px] text-indigo-600 font-medium mt-0.5">
+                                                                    Creada el {restoreModal.summary.exportDate}
+                                                                </p>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                    <button
+                                                        onClick={() => setRestoreModal(null)}
+                                                        className="p-1.5 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors"
+                                                    >
+                                                        <X size={18} />
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            <div className="p-6 space-y-4">
+                                                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                                                    {[
+                                                        { label: 'Socios', value: restoreModal.summary.members },
+                                                        { label: 'Préstamos', value: restoreModal.summary.loans },
+                                                        { label: 'Pagos Sem.', value: restoreModal.summary.weeklyPayments },
+                                                        { label: 'Rifas Mens.', value: restoreModal.summary.monthlyFees },
+                                                        { label: 'Actividades', value: restoreModal.summary.activities },
+                                                        { label: 'Gastos', value: restoreModal.summary.expenses === null ? 'Sin cambios' : restoreModal.summary.expenses },
+                                                    ].map(item => (
+                                                        <div key={item.label} className="bg-slate-50 border border-slate-200/70 rounded-xl px-3 py-2">
+                                                            <p className="text-[11px] font-medium text-slate-500">{item.label}</p>
+                                                            <p className="text-sm font-bold text-slate-800 mt-0.5">{item.value}</p>
+                                                        </div>
+                                                    ))}
+                                                </div>
+
+                                                <div className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-amber-50/90 border border-amber-200/70 text-amber-900 text-xs leading-relaxed">
+                                                    <AlertTriangle size={16} className="text-amber-600 shrink-0 mt-0.5" />
+                                                    <span>
+                                                        Se restaurarán las tablas incluidas en este respaldo en tu base de datos de Supabase.
+                                                        {restoreModal.summary.expenses === null && ' Como esta copia no incluye gastos, se conservarán los gastos actuales.'}
+                                                    </span>
+                                                </div>
+
+                                                <div className="flex items-center justify-end gap-2.5 pt-1">
+                                                    <button
+                                                        onClick={() => setRestoreModal(null)}
+                                                        className="px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100 transition-colors"
+                                                    >
+                                                        Cancelar
+                                                    </button>
+                                                    <button
+                                                        onClick={handleConfirmRestore}
+                                                        className="px-5 py-2.5 rounded-xl text-sm font-bold text-white bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-lg shadow-indigo-500/25 transition-all flex items-center gap-2"
+                                                    >
+                                                        <Upload size={16} />
+                                                        Sí, Restaurar Copia
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </>
+                                    )}
+
+                                    {restoreModal.stage === 'progress' && (
+                                        <div className="p-7 space-y-5">
+                                            <div className="flex flex-col items-center text-center">
+                                                <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center text-white shadow-xl shadow-indigo-500/30 mb-4">
+                                                    <Loader2 size={30} className="animate-spin" />
+                                                </div>
+                                                <h3 className="text-xl font-extrabold text-slate-900">
+                                                    Restaurando Copia de Seguridad
+                                                </h3>
+                                                <p className="text-xs text-slate-500 mt-1 break-all max-w-sm">
+                                                    {restoreModal.fileName}
+                                                </p>
+                                            </div>
+
+                                            <div className="space-y-2">
+                                                <div className="flex justify-between items-center text-xs font-semibold">
+                                                    <span className="text-indigo-700">{restoreModal.statusText}</span>
+                                                    <span className="text-slate-700 tabular-nums">{restoreModal.progress}%</span>
+                                                </div>
+                                                <div className="w-full h-3 bg-slate-100 rounded-full overflow-hidden border border-slate-200/70">
+                                                    <motion.div
+                                                        initial={{ width: '10%' }}
+                                                        animate={{ width: `${restoreModal.progress}%` }}
+                                                        transition={{ duration: 0.45, ease: 'easeOut' }}
+                                                        className="h-full rounded-full bg-gradient-to-r from-indigo-500 via-violet-500 to-emerald-500"
+                                                    />
+                                                </div>
+                                                <p className="text-[11px] text-slate-400 text-center pt-1">
+                                                    No cierres esta ventana hasta que termine el proceso.
+                                                </p>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {restoreModal.stage === 'success' && (
+                                        <div className="p-7 text-center space-y-5">
+                                            <div className="mx-auto w-16 h-16 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center text-white shadow-xl shadow-emerald-500/30">
+                                                <CheckCircle size={32} />
+                                            </div>
+
+                                            <div>
+                                                <h3 className="text-2xl font-black text-slate-900 tracking-tight">
+                                                    ¡Copia Restaurada!
+                                                </h3>
+                                                <p className="text-sm text-slate-500 mt-1.5">
+                                                    Tus datos se recuperaron correctamente desde <span className="font-semibold text-slate-700">{restoreModal.fileName}</span>.
+                                                </p>
+                                            </div>
+
+                                            <div className="w-full h-2 bg-emerald-100 rounded-full overflow-hidden">
+                                                <div className="w-full h-full bg-gradient-to-r from-emerald-500 to-teal-500 rounded-full" />
+                                            </div>
+
+                                            <div className="grid grid-cols-3 gap-2 text-left">
+                                                {[
+                                                    { label: 'Socios', value: restoreModal.summary.members },
+                                                    { label: 'Préstamos', value: restoreModal.summary.loans },
+                                                    { label: 'Pagos', value: restoreModal.summary.weeklyPayments + restoreModal.summary.monthlyFees },
+                                                ].map(item => (
+                                                    <div key={item.label} className="bg-emerald-50/70 border border-emerald-200/60 rounded-xl px-3 py-2 text-center">
+                                                        <p className="text-[11px] font-medium text-emerald-700">{item.label}</p>
+                                                        <p className="text-sm font-extrabold text-emerald-900 tabular-nums">{item.value}</p>
+                                                    </div>
+                                                ))}
+                                            </div>
+
+                                            <button
+                                                onClick={() => window.location.reload()}
+                                                className="w-full py-3 px-5 rounded-2xl text-sm font-bold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 shadow-lg shadow-emerald-500/25 transition-all"
+                                            >
+                                                Continuar y Actualizar Aplicación
+                                            </button>
+                                        </div>
+                                    )}
+
+                                    {restoreModal.stage === 'error' && (
+                                        <div className="p-7 text-center space-y-5">
+                                            <div className="mx-auto w-14 h-14 rounded-2xl bg-gradient-to-br from-rose-500 to-red-600 flex items-center justify-center text-white shadow-lg shadow-rose-500/30">
+                                                <AlertCircle size={28} />
+                                            </div>
+                                            <div>
+                                                <h3 className="text-xl font-extrabold text-slate-900">
+                                                    {restoreModal.title}
+                                                </h3>
+                                                <p className="text-sm text-slate-600 mt-2 leading-relaxed">
+                                                    {restoreModal.message}
+                                                </p>
+                                            </div>
+                                            <button
+                                                onClick={() => setRestoreModal(null)}
+                                                className="w-full py-2.5 px-5 rounded-2xl text-sm font-bold text-white bg-slate-900 hover:bg-slate-800 transition-colors"
+                                            >
+                                                Entendido
+                                            </button>
                                         </div>
                                     )}
                                 </div>
