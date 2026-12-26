@@ -1,4 +1,9 @@
 import type { Member, WeeklyPayment, MonthlyFee, Loan, Activity, MemberActivity, Expense } from '../types';
+import {
+    calculateLoanTotalDue,
+    calculatePendingLoansAmount,
+    calculatePrincipalOutstanding
+} from './financialCalculations';
 
 export interface GeneralReportPrintInput {
     year: number;
@@ -127,14 +132,7 @@ export const buildGeneralReportHtml = ({
         .filter(l => getYearFromDate(l.startDate) === year)
         .reduce((acc, l) => acc + l.amount, 0);
 
-    const principalOutstanding = loans
-        .filter(l => l.status === 'active')
-        .reduce((total, loan) => {
-            const principalPaid = loan.payments
-                .filter(p => p.paymentType === 'principal')
-                .reduce((acc, p) => acc + p.amount, 0);
-            return total + Math.max(0, loan.amount - principalPaid);
-        }, 0);
+    const principalOutstanding = calculatePrincipalOutstanding(loans);
 
     let interestFromMembers = 0;
     let interestFromExternal = 0;
@@ -150,13 +148,7 @@ export const buildGeneralReportHtml = ({
     });
     const totalInterestCollected = interestFromMembers + interestFromExternal;
 
-    const pendingLoansAmount = loans
-        .filter(l => l.status === 'active' || l.status === 'overdue')
-        .reduce((acc, loan) => {
-            const totalPaid = loan.payments.reduce((sum, p) => sum + p.amount, 0);
-            const totalDue = loan.amount + loan.amount * (loan.interestRate / 100);
-            return acc + Math.max(0, totalDue - totalPaid);
-        }, 0);
+    const pendingLoansAmount = calculatePendingLoansAmount(loans);
 
     // Activities breakdown
     const yearActivities = activities
@@ -173,9 +165,8 @@ export const buildGeneralReportHtml = ({
         const netProfit = revenue - investment;
         const expectedRevenue = records.length * activity.ticketPrice * activity.totalTicketsPerMember;
         const pendingAmount = records.reduce((acc, r) => {
-            const expected = activity.ticketPrice * activity.totalTicketsPerMember;
-            const paid = r.ticketsSold * activity.ticketPrice;
-            return acc + Math.max(0, expected - paid);
+            const pendingTickets = Math.max(0, activity.totalTicketsPerMember - r.ticketsSold - r.ticketsReturned);
+            return acc + pendingTickets * activity.ticketPrice;
         }, 0);
         const isCompleted = records.length > 0 && records.every(r => (r.ticketsSold + r.ticketsReturned) >= activity.totalTicketsPerMember);
         const isFuture = new Date(activity.date).getTime() > generatedAt.getTime();
@@ -418,8 +409,7 @@ export const buildGeneralReportHtml = ({
                 : (loan.clientName || 'Externo').trim();
             const principalPaid = loan.payments.filter(p => p.paymentType === 'principal').reduce((a, b) => a + b.amount, 0);
             const interestPaid = loan.payments.filter(p => p.paymentType === 'interest').reduce((a, b) => a + b.amount, 0);
-            const totalDue = loan.amount + loan.amount * (loan.interestRate / 100);
-            const remaining = loan.status === 'paid' ? 0 : Math.max(0, totalDue - (principalPaid + interestPaid));
+            const remaining = loan.status === 'paid' ? 0 : calculateLoanTotalDue(loan).remaining;
             const sortedPayments = loan.payments.slice().sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
             const lastPayDate = sortedPayments[0]?.date || loan.lastPaymentDate;
 

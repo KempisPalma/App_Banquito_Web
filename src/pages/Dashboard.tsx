@@ -5,6 +5,12 @@ import { Users, DollarSign, TrendingUp, AlertCircle, ArrowUpRight, ArrowDownRigh
 import { Card } from '../components/ui/Card';
 import Modal from '../components/Modal';
 import { motion } from 'framer-motion';
+import {
+    calculateLoanTotalDue,
+    calculatePendingActivitiesAmount,
+    calculatePendingLoansAmount,
+    calculatePrincipalOutstanding
+} from '../utils/financialCalculations';
 
 const StatCard: React.FC<{ title: string; value: string; icon: any; color: string; trend?: string; onClick?: () => void; children?: React.ReactNode }> = ({ title, value, icon: Icon, color, trend, onClick, children }) => {
     // Map the input color class to a style object
@@ -129,33 +135,17 @@ const Dashboard: React.FC = () => {
             filteredMonthlyFees.reduce((acc, curr) => acc + curr.amount, 0);
     }, [filteredWeeklyPayments, filteredMonthlyFees]);
 
-    // Calculate Pending Loans (Principal + Interest - Paid)
+    // Calculate Pending Loans (Principal + Base Interest + Mora - Paid)
     const pendingLoansAmount = React.useMemo(() => {
-        return filteredLoans.reduce((acc, loan) => {
-            if (loan.status === 'paid') return acc;
-            const totalPaid = loan.payments.reduce((p, c) => p + c.amount, 0);
-            const interestAmount = loan.amount * (loan.interestRate / 100);
-            const totalDue = loan.amount + interestAmount;
-            return acc + (totalDue - totalPaid);
-        }, 0);
+        return calculatePendingLoansAmount(filteredLoans);
     }, [filteredLoans]);
 
-    // Calculate Pending Activities (Expected - Paid)
-    // Usa ticketsSold * ticketPrice como monto pagado, igual que en Activities.tsx
+    // Calculate Pending Activities (excluding sold and returned tickets)
     const pendingActivitiesAmount = React.useMemo(() => {
         const relevantMAs = isSocio && currentUser?.memberId
             ? memberActivities.filter(ma => ma.memberId === currentUser.memberId)
             : memberActivities;
-
-        return relevantMAs.reduce((acc, ma) => {
-            const activity = activities.find(a => a.id === ma.activityId);
-            if (!activity) return acc;
-
-            const expected = activity.ticketPrice * activity.totalTicketsPerMember;
-            const paid = ma.ticketsSold * activity.ticketPrice;
-            const pending = Math.max(0, expected - paid);
-            return acc + pending;
-        }, 0);
+        return calculatePendingActivitiesAmount(activities, relevantMAs);
     }, [memberActivities, activities, isSocio, currentUser]);
 
     // Interest collected (same logic as GeneralReport)
@@ -168,16 +158,9 @@ const Dashboard: React.FC = () => {
         }, 0);
     }, [filteredLoans]);
 
-    // Principal currently outstanding (money that's been lent and not yet repaid)
+    // Principal currently outstanding (all unpaid loans)
     const principalOutstanding = React.useMemo(() => {
-        return filteredLoans
-            .filter(l => l.status === 'active')
-            .reduce((total, loan) => {
-                const principalPaid = loan.payments
-                    .filter(p => p.paymentType === 'principal')
-                    .reduce((acc, curr) => acc + curr.amount, 0);
-                return total + (loan.amount - principalPaid);
-            }, 0);
+        return calculatePrincipalOutstanding(filteredLoans);
     }, [filteredLoans]);
 
     // Activity net profit
@@ -233,11 +216,7 @@ const Dashboard: React.FC = () => {
         return activities.filter(activity => {
             const records = memberActivities.filter(ma => ma.activityId === activity.id);
             if (records.length === 0) return false;
-            return records.some(ma => {
-                const expected = activity.ticketPrice * activity.totalTicketsPerMember;
-                const paid = ma.ticketsSold * activity.ticketPrice;
-                return paid < expected;
-            });
+            return records.some(ma => (ma.ticketsSold + ma.ticketsReturned) < activity.totalTicketsPerMember);
         });
     }, [activities, memberActivities]);
 
@@ -357,10 +336,7 @@ const Dashboard: React.FC = () => {
                         {filteredLoans.filter(l => l.status !== 'paid').slice(0, 5).map((loan) => {
                             const member = loan.borrowerType === 'member' ? members.find(m => m.id === loan.memberId) : null;
                             const borrowerName = loan.borrowerType === 'member' ? (member?.name || 'Socio Desconocido') : loan.clientName;
-                            const totalPaid = loan.payments.reduce((acc, curr) => acc + curr.amount, 0);
-                            const interestAmount = loan.amount * (loan.interestRate / 100);
-                            const totalDue = loan.amount + interestAmount;
-                            const remaining = totalDue - totalPaid;
+                            const { totalDue, remaining } = calculateLoanTotalDue(loan);
                             const daysUntilDue = Math.ceil((new Date(loan.endDate).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24));
                             const isOverdue = daysUntilDue < 0;
                             const isDueSoon = daysUntilDue > 0 && daysUntilDue <= 7;
@@ -598,9 +574,11 @@ const Dashboard: React.FC = () => {
                 <div className="space-y-6">
                     <div className="grid grid-cols-1 gap-4">
                         <div className="p-4 bg-emerald-50 rounded-xl border border-emerald-100">
-                            <p className="text-sm text-emerald-600 font-medium mb-1">Dinero en Caja (Disponible)</p>
+                            <p className="text-sm text-emerald-600 font-medium mb-1">Dinero en Caja (Disponible hoy)</p>
                             <p className="text-2xl font-bold text-emerald-700">${cashOnHand.toFixed(2)}</p>
-                            <p className="text-xs text-emerald-500/80 mt-1">Ahorros + Ganancias − Gastos − Capital Prestado</p>
+                            <p className="text-xs text-emerald-600/80 mt-1">
+                                Total actual (${(cashOnHand + principalOutstanding).toFixed(2)}) − Capital prestado (${principalOutstanding.toFixed(2)})
+                            </p>
                             {applicableExpenses > 0 && (
                                 <p className="text-xs text-rose-600 font-semibold mt-1">
                                     Gastos descontados: -${applicableExpenses.toFixed(2)}
@@ -611,10 +589,12 @@ const Dashboard: React.FC = () => {
                         <div className="p-4 bg-slate-50 rounded-xl border border-slate-100">
                             <div className="flex justify-between items-center mb-2">
                                 <p className="text-sm text-slate-500 font-medium">Por Cobrar - Préstamos</p>
-                                <span className="text-xs font-bold bg-slate-200 text-slate-600 px-2 py-0.5 rounded-full">Pendiente</span>
+                                <span className="text-xs font-bold bg-slate-200 text-slate-600 px-2 py-0.5 rounded-full">Capital + Interés/Mora</span>
                             </div>
                             <p className="text-xl font-bold text-slate-700">${pendingLoansAmount.toFixed(2)}</p>
-                            <p className="text-xs text-slate-400 mt-1">Capital + Intereses no pagados</p>
+                            <p className="text-xs text-slate-400 mt-1">
+                                Incluye ${principalOutstanding.toFixed(2)} de capital y ${Math.max(0, pendingLoansAmount - principalOutstanding).toFixed(2)} de interés/mora pendiente
+                            </p>
                         </div>
 
                         <div className="p-4 bg-slate-50 rounded-xl border border-slate-100">
@@ -623,14 +603,14 @@ const Dashboard: React.FC = () => {
                                 <span className="text-xs font-bold bg-slate-200 text-slate-600 px-2 py-0.5 rounded-full">Pendiente</span>
                             </div>
                             <p className="text-xl font-bold text-slate-700">${pendingActivitiesAmount.toFixed(2)}</p>
-                            <p className="text-xs text-slate-400 mt-1">Tickets/Rifas no pagados</p>
+                            <p className="text-xs text-slate-400 mt-1">Boletos aún no vendidos ni devueltos</p>
                         </div>
 
                         <div className="mt-2 pt-4 border-t border-dashed border-slate-200">
                             <div className="flex justify-between items-end">
                                 <div>
-                                    <p className="text-sm font-bold text-emerald-800 uppercase tracking-wide">Total Esperado (Final)</p>
-                                    <p className="text-[10px] text-slate-400">Si se cobra todo lo pendiente</p>
+                                    <p className="text-sm font-bold text-emerald-800 uppercase tracking-wide">Total al Cobrar Todo</p>
+                                    <p className="text-[10px] text-slate-400">Caja (${cashOnHand.toFixed(2)}) + Por cobrar (${(pendingLoansAmount + pendingActivitiesAmount).toFixed(2)})</p>
                                 </div>
                                 <p className="text-3xl font-black text-emerald-600 leading-none">${projectedTotal.toFixed(2)}</p>
                             </div>
@@ -664,10 +644,7 @@ const Dashboard: React.FC = () => {
                         filteredLoans.filter(l => l.status !== 'paid').map(loan => {
                             const member = loan.borrowerType === 'member' ? members.find(m => m.id === loan.memberId) : null;
                             const borrowerName = loan.borrowerType === 'member' ? (member?.name || 'Socio Desconocido') : loan.clientName;
-                            const totalPaid = loan.payments.reduce((acc, curr) => acc + curr.amount, 0);
-                            const interestAmount = loan.amount * (loan.interestRate / 100);
-                            const totalDue = loan.amount + interestAmount;
-                            const remaining = totalDue - totalPaid;
+                            const { remaining } = calculateLoanTotalDue(loan);
                             const daysUntilDue = Math.ceil((new Date(loan.endDate).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24));
                             const isOverdue = daysUntilDue < 0;
 
@@ -719,14 +696,11 @@ const Dashboard: React.FC = () => {
                     ) : (
                         pendingActivities.map(activity => {
                             const records = memberActivities.filter(ma => ma.activityId === activity.id);
-                            const totalExpected = records.reduce((acc, _ma) => acc + (activity.ticketPrice * activity.totalTicketsPerMember), 0);
                             const totalPaid = records.reduce((acc, ma) => acc + (ma.ticketsSold * activity.ticketPrice), 0);
-                            const totalPending = Math.max(0, totalExpected - totalPaid);
-                            const pendingMembers = records.filter(ma => {
-                                const expected = activity.ticketPrice * activity.totalTicketsPerMember;
-                                const paid = ma.ticketsSold * activity.ticketPrice;
-                                return paid < expected;
-                            }).length;
+                            const totalPending = calculatePendingActivitiesAmount([activity], records);
+                            const pendingMembers = records.filter(
+                                ma => (ma.ticketsSold + ma.ticketsReturned) < activity.totalTicketsPerMember
+                            ).length;
 
                             return (
                                 <div key={activity.id} className="p-4 rounded-xl bg-slate-50 border border-slate-100 hover:border-purple-100 hover:bg-purple-50/20 transition-colors">

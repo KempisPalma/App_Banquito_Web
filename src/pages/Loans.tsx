@@ -5,6 +5,7 @@ import Modal from '../components/Modal';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { motion } from 'framer-motion';
+import { calculateLoanTotalDue } from '../utils/financialCalculations';
 
 const getTodayString = () => {
     const d = new Date();
@@ -302,83 +303,7 @@ const Loans: React.FC = () => {
 
 
 
-    // Calculate interest for loans.
-    // REGLA: La fecha de vencimiento (endDate) SIEMPRE se mantiene fija, sin importar
-    // si hay abonos al capital antes o después de esa fecha.
-    // El interés base se calcula sobre el CAPITAL PENDIENTE (no el monto original),
-    // para que si se abona capital antes del vencimiento, el interés del periodo
-    // se calcule sobre lo que realmente queda por pagar.
-    const calculateTotalDue = (loan: typeof loans[0]) => {
-        const totalPaid = loan.payments.reduce((acc, curr) => acc + curr.amount, 0);
-        const now = new Date();
-        // Parse date carefully to local time to avoid UTC shifting, and set to end of day (23:59:59)
-        const [year, month, day] = loan.endDate.split('T')[0].split('-');
-        const endDate = new Date(Number(year), Number(month) - 1, Number(day), 23, 59, 59, 999);
-
-        // Interés base: SIEMPRE sobre el monto ORIGINAL prestado (no el pendiente).
-        // Este interés se fija al momento del préstamo y no cambia.
-        // Los abonos de capital reducen la mora, no el interés base.
-        const baseInterest = loan.amount * (loan.interestRate / 100);
-
-        if (now <= endDate) {
-            return {
-                principal: loan.amount,
-                baseInterest,
-                overdueInterest: 0,
-                totalInterest: baseInterest,
-                totalDue: loan.amount + baseInterest,
-                totalPaid,
-                remaining: Math.max(0, loan.amount + baseInterest - totalPaid),
-                monthsOverdue: 0,
-                breakdown: []
-            };
-        }
-
-        // El préstamo está vencido: calcular intereses de mora mes a mes
-        // basándose en el capital pendiente en cada corte mensual.
-        // La fecha base SIEMPRE es el endDate original (nunca se mueve por abonos).
-        let overdueInterest = 0;
-        let breakdown = [];
-        let currentDate = new Date(endDate);
-
-        while (currentDate < now) {
-            // Capital pagado HASTA esta fecha de corte
-            const paymentsUntilCutoff = loan.payments.filter(p =>
-                p.paymentType === 'principal' && new Date(p.date) <= currentDate
-            );
-            const principalPaidAtCutoff = paymentsUntilCutoff.reduce((acc, p) => acc + p.amount, 0);
-            const remainingPrincipalAtCutoff = Math.max(0, loan.amount - principalPaidAtCutoff);
-
-            // Si el capital ya está totalmente pagado, no genera más mora
-            if (remainingPrincipalAtCutoff <= 0.01) break;
-
-            const monthInterest = remainingPrincipalAtCutoff * (loan.interestRate / 100);
-            overdueInterest += monthInterest;
-
-            breakdown.push({
-                date: new Date(currentDate),
-                principal: remainingPrincipalAtCutoff,
-                interest: monthInterest
-            });
-
-            // Avanzar al siguiente mes (siempre desde el endDate original)
-            currentDate.setMonth(currentDate.getMonth() + 1);
-        }
-
-        const totalDue = loan.amount + baseInterest + overdueInterest;
-
-        return {
-            principal: loan.amount,
-            baseInterest,
-            overdueInterest,
-            totalInterest: baseInterest + overdueInterest,
-            totalDue,
-            totalPaid,
-            remaining: Math.max(0, totalDue - totalPaid),
-            monthsOverdue: breakdown.length,
-            breakdown
-        };
-    };
+    const calculateTotalDue = calculateLoanTotalDue;
 
     return (
         <div className="space-y-8">

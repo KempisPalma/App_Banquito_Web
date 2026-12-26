@@ -5,6 +5,11 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Wallet, TrendingUp, Gift, Calendar, ChevronRight, X, Download, Receipt } from 'lucide-react';
 import { MemberPaymentHistory } from '../components/MemberPaymentHistory';
 import { printGeneralReport, printMemberReport } from '../utils/generalReportPrint';
+import {
+    calculatePendingActivitiesAmount,
+    calculatePendingLoansAmount,
+    calculatePrincipalOutstanding
+} from '../utils/financialCalculations';
 
 const StatCard: React.FC<{ title: string; value: string; icon: any; color: string; subtitle?: string; children?: React.ReactNode }> = ({ title, value, icon: Icon, color, subtitle, children }) => {
     const getStyle = (colorClass: string) => {
@@ -107,15 +112,8 @@ const GeneralReport: React.FC = () => {
     const loanStats = useMemo(() => {
         const yearLoans = loans; // Consider all loans for principal outstanding, or filter by year if needed. Usually outstanding is global.
 
-        // Principal currently lent out (Active loans)
-        const principalOutstanding = yearLoans
-            .filter(l => l.status === 'active')
-            .reduce((total, loan) => {
-                const principalPaid = loan.payments
-                    .filter(p => p.paymentType === 'principal')
-                    .reduce((acc: number, curr: any) => acc + curr.amount, 0);
-                return total + (loan.amount - principalPaid);
-            }, 0);
+        // Principal currently lent out (all unpaid loans)
+        const principalOutstanding = calculatePrincipalOutstanding(yearLoans);
 
         // Interest collected this year (Profit)
         const interestCollected = yearLoans.reduce((total, loan) => {
@@ -220,29 +218,12 @@ const GeneralReport: React.FC = () => {
     const cashOnHand = totalAssets - loanStats.principalOutstanding;
 
     const pendingLoansAmount = useMemo(() => {
-        return loans
-            .filter(l => l.status === 'active' || l.status === 'overdue')
-            .reduce((acc, loan) => {
-                if (loan.status === 'paid') return acc;
-                const totalPaid = loan.payments.reduce((p, c) => p + c.amount, 0);
-                const interestAmount = loan.amount * (loan.interestRate / 100);
-                const totalDue = loan.amount + interestAmount;
-                return acc + (totalDue - totalPaid);
-            }, 0);
+        return calculatePendingLoansAmount(loans);
     }, [loans]);
 
     const pendingActivitiesAmount = useMemo(() => {
         const yearActivities = activities.filter(a => new Date(a.date).getFullYear() === selectedYear);
-        return yearActivities.reduce((total, activity) => {
-            const relevantRecords = memberActivities.filter(ma => ma.activityId === activity.id);
-            const pendingForActivity = relevantRecords.reduce((sum, ma) => {
-                const expected = activity.ticketPrice * activity.totalTicketsPerMember;
-                const paid = ma.ticketsSold * activity.ticketPrice;
-                const pending = Math.max(0, expected - paid);
-                return sum + pending;
-            }, 0);
-            return total + pendingForActivity;
-        }, 0);
+        return calculatePendingActivitiesAmount(yearActivities, memberActivities);
     }, [activities, memberActivities, selectedYear]);
 
     const projectedTotal = cashOnHand + pendingLoansAmount + pendingActivitiesAmount;
@@ -314,33 +295,40 @@ const GeneralReport: React.FC = () => {
             {/* Summary Cards */}
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
                 <StatCard
-                    title="Ahorro Total (Activos)"
+                    title="Total Actual del Banquito"
                     value={`$${totalAssets.toFixed(2)}`}
                     icon={Wallet}
                     color="bg-blue-500"
-                    subtitle="Total acumulado + Ganancias − Gastos"
+                    subtitle="Aportes + ganancias ya cobradas − gastos"
                 >
-                    <div className="space-y-1 text-xs">
+                    <div className="space-y-1.5 text-xs">
                         <div className="flex justify-between items-center gap-2">
-                            <span className="text-slate-500">En Caja (Disponible)</span>
-                            <span className="font-bold text-slate-700 tabular-nums whitespace-nowrap">${cashOnHand.toFixed(2)}</span>
-                        </div>
-                        <div className="flex justify-between items-center gap-2 pt-1 border-t border-slate-200/60">
-                            <span className="text-slate-500">Por Cobrar (Préstamos)</span>
-                            <span className="font-bold text-slate-700 tabular-nums whitespace-nowrap">${pendingLoansAmount.toFixed(2)}</span>
+                            <span className="text-slate-600">En Caja (Disponible hoy)</span>
+                            <span className="font-bold text-slate-800 tabular-nums whitespace-nowrap">${cashOnHand.toFixed(2)}</span>
                         </div>
                         <div className="flex justify-between items-center gap-2">
-                            <span className="text-slate-500">Por Cobrar (Actividades)</span>
-                            <span className="font-bold text-slate-700 tabular-nums whitespace-nowrap">${pendingActivitiesAmount.toFixed(2)}</span>
+                            <span className="text-slate-600">+ Capital Prestado (En calle)</span>
+                            <span className="font-bold text-slate-800 tabular-nums whitespace-nowrap">${loanStats.principalOutstanding.toFixed(2)}</span>
+                        </div>
+
+                        <div className="pt-1.5 mt-1 border-t border-slate-200/70 space-y-1">
+                            <div className="flex justify-between items-center gap-2">
+                                <span className="text-slate-500">Por Cobrar Préstamos (Cap.+Int.)</span>
+                                <span className="font-bold text-slate-700 tabular-nums whitespace-nowrap">${pendingLoansAmount.toFixed(2)}</span>
+                            </div>
+                            <div className="flex justify-between items-center gap-2">
+                                <span className="text-slate-500">Por Cobrar Actividades</span>
+                                <span className="font-bold text-slate-700 tabular-nums whitespace-nowrap">${pendingActivitiesAmount.toFixed(2)}</span>
+                            </div>
                         </div>
 
                         <div className="pt-1.5 mt-1.5 border-t border-dashed border-blue-200">
                             <div className="flex justify-between items-center gap-2">
-                                <span className="text-blue-800 font-bold whitespace-nowrap">Total Esperado:</span>
+                                <span className="text-blue-800 font-bold whitespace-nowrap">Total al Cobrar Todo:</span>
                                 <span className="text-base font-black text-blue-600 tabular-nums whitespace-nowrap">${projectedTotal.toFixed(2)}</span>
                             </div>
-                            <p className="text-[10px] text-blue-500/80 mt-0.5 text-right">
-                                (Caja + Préstamos + Actividades)
+                            <p className="text-[10px] text-blue-600/80 mt-0.5 text-right">
+                                (Caja ${cashOnHand.toFixed(2)} + Por cobrar ${(pendingLoansAmount + pendingActivitiesAmount).toFixed(2)})
                             </p>
                         </div>
                     </div>
@@ -351,15 +339,21 @@ const GeneralReport: React.FC = () => {
                     value={`$${loanStats.interestCollected.toFixed(2)}`}
                     icon={TrendingUp}
                     color="bg-emerald-500"
-                    subtitle={`+$${loanSharePerIdentity.toFixed(2)} por acción (${allIdentities.length} acciones)`}
+                    subtitle={`Ya cobrado · +$${loanSharePerIdentity.toFixed(2)} por acción (${allIdentities.length} acciones)`}
                 >
                     <div className="space-y-1.5 text-xs">
                         <div className="flex justify-between items-center gap-2">
-                            <span className="text-emerald-700/80">Capital Prestado</span>
+                            <span className="text-emerald-700/80">Capital Pendiente</span>
                             <span className="font-bold text-emerald-700 tabular-nums whitespace-nowrap">${loanStats.principalOutstanding.toFixed(2)}</span>
                         </div>
                         <div className="flex justify-between items-center gap-2">
-                            <span className="text-emerald-700/80">Volumen Prestado {selectedYear}</span>
+                            <span className="text-emerald-700/80">Interés / Mora por Cobrar</span>
+                            <span className="font-bold text-emerald-700 tabular-nums whitespace-nowrap">
+                                +${Math.max(0, pendingLoansAmount - loanStats.principalOutstanding).toFixed(2)}
+                            </span>
+                        </div>
+                        <div className="flex justify-between items-center gap-2 pt-1 border-t border-emerald-200/50">
+                            <span className="text-emerald-700/80">Prestado en {selectedYear}</span>
                             <span className="font-bold text-emerald-700 tabular-nums whitespace-nowrap">${loanStats.totalLentVolume.toFixed(2)}</span>
                         </div>
                     </div>
@@ -442,10 +436,21 @@ const GeneralReport: React.FC = () => {
                         <p className="text-lg font-black text-rose-700 mt-0.5">-${expenseStats.totalExpenses.toFixed(2)}</p>
                     </div>
                     <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 col-span-2 sm:col-span-1">
-                        <p className="text-[11px] font-semibold text-blue-800 uppercase">= Total Activos</p>
+                        <p className="text-[11px] font-semibold text-blue-800 uppercase">= Total Actual (Hoy)</p>
                         <p className="text-lg font-black text-blue-700 mt-0.5">${totalAssets.toFixed(2)}</p>
                     </div>
                 </div>
+                {(pendingLoansAmount > 0.005 || pendingActivitiesAmount > 0.005) && (
+                    <div className="mt-3 px-3.5 py-2.5 rounded-xl bg-blue-50/60 border border-blue-100 text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2">
+                        <span>
+                            <strong>¿Por qué Total al Cobrar Todo es ${projectedTotal.toFixed(2)}?</strong> Aún faltan por cobrar{' '}
+                            <strong className="text-blue-700">+${Math.max(0, projectedTotal - totalAssets).toFixed(2)}</strong> en intereses, moras o actividades pendientes.
+                        </span>
+                        <span className="text-slate-500 whitespace-nowrap">
+                            En Caja: <strong>${cashOnHand.toFixed(2)}</strong> + Capital en calle: <strong>${loanStats.principalOutstanding.toFixed(2)}</strong> = <strong>${totalAssets.toFixed(2)}</strong>
+                        </span>
+                    </div>
+                )}
             </Card>
 
             {/* Main Table */}
