@@ -1383,7 +1383,13 @@ export const buildMemberReportHtml = ({
             const p = filteredPayments.find(wp => wp.month === monthIdx && wp.week === weekNum);
             if (p && p.amount > 0) {
                 monthSum += p.amount;
-                return `<td><span class="pill pill-week">${formatCellAmount(p.amount)}</span></td>`;
+                const pillVariant =
+                    p.amount < 7
+                        ? 'pill-week-warn'
+                        : p.amount === 7
+                            ? 'pill-week'
+                            : 'pill-week-over';
+                return `<td><span class="pill ${pillVariant}">${formatCellAmount(p.amount)}</span></td>`;
             }
             return `<td><span class="empty-dot">—</span></td>`;
         }).join('');
@@ -1649,6 +1655,16 @@ export const buildMemberReportHtml = ({
             background: #d1fae5;
             color: #047857;
             border: 1px solid #a7f3d0;
+        }
+        .pill-week-warn {
+            background: #fef3c7;
+            color: #b45309;
+            border: 1px solid #fde68a;
+        }
+        .pill-week-over {
+            background: #ffe4e6;
+            color: #be123c;
+            border: 1px solid #fecdd3;
         }
         .pill-fee {
             background: #f3e8ff;
