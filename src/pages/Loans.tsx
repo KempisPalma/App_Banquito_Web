@@ -5,7 +5,7 @@ import Modal from '../components/Modal';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { motion } from 'framer-motion';
-import { calculateLoanTotalDue } from '../utils/financialCalculations';
+import { calculateLoanTotalDue, isLoanPaid } from '../utils/financialCalculations';
 
 const getTodayString = () => {
     const d = new Date();
@@ -371,7 +371,7 @@ const Loans: React.FC = () => {
                         : 'bg-white text-slate-600 border border-slate-200 hover:border-slate-300'
                         }`}
                 >
-                    Pendientes ({loans.filter(l => l.status !== 'paid').length})
+                    Pendientes ({loans.filter(l => !isLoanPaid(l)).length})
                 </button>
                 <button
                     onClick={() => setLoanFilter('paid')}
@@ -380,7 +380,7 @@ const Loans: React.FC = () => {
                         : 'bg-white text-slate-600 border border-slate-200 hover:border-slate-300'
                         }`}
                 >
-                    Pagados ({loans.filter(l => l.status === 'paid').length})
+                    Pagados ({loans.filter(l => isLoanPaid(l)).length})
                 </button>
                 <button
                     onClick={() => setLoanFilter('due-soon')}
@@ -391,20 +391,20 @@ const Loans: React.FC = () => {
                 >
                     Próximos a Vencer ({loans.filter(l => {
                         const daysUntilDue = Math.ceil((new Date(l.endDate).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24));
-                        return daysUntilDue > 0 && daysUntilDue <= 7 && l.status !== 'paid';
+                        return daysUntilDue > 0 && daysUntilDue <= 7 && !isLoanPaid(l);
                     }).length})
                 </button>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
                 {loans.filter(loan => {
-                    // Filter by loan status
+                    // Filter by loan status derived from actual balance
                     if (loanFilter === 'all') return true;
-                    if (loanFilter === 'paid') return loan.status === 'paid';
-                    if (loanFilter === 'pending') return loan.status !== 'paid';
+                    if (loanFilter === 'paid') return isLoanPaid(loan);
+                    if (loanFilter === 'pending') return !isLoanPaid(loan);
                     if (loanFilter === 'due-soon') {
                         const daysUntilDue = Math.ceil((new Date(loan.endDate).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24));
-                        return daysUntilDue > 0 && daysUntilDue <= 7 && loan.status !== 'paid';
+                        return daysUntilDue > 0 && daysUntilDue <= 7 && !isLoanPaid(loan);
                     }
                     return true;
                 }).filter(loan => {
@@ -429,7 +429,7 @@ const Loans: React.FC = () => {
 
                         const originalDueDate = new Date(loan.endDate);
                         const calculations = calculateTotalDue(loan);
-                        const isPaid = loan.status === 'paid' || calculations.remaining <= 0.01;
+                        const isPaid = calculations.remaining <= 0.01;
                         const isOverdue = !isPaid && new Date() > originalDueDate;
                         
                         const progress = Math.min((calculations.totalPaid / calculations.totalDue) * 100, 100);
@@ -466,11 +466,11 @@ const Loans: React.FC = () => {
                                                     </p>
                                                 </div>
                                             </div>
-                                            <span className={`px-2 py-1 rounded text-[10px] font-bold uppercase tracking-wider ${Math.abs(calculations.totalPaid - calculations.totalDue) < 0.1 || calculations.totalPaid >= calculations.totalDue
+                                            <span className={`px-2 py-1 rounded text-[10px] font-bold uppercase tracking-wider ${isPaid
                                                 ? 'bg-emerald-100 text-emerald-700'
                                                 : 'bg-orange-100 text-orange-700'
                                                 }`}>
-                                                {Math.abs(calculations.totalPaid - calculations.totalDue) < 0.1 || calculations.totalPaid >= calculations.totalDue ? 'PAGADO' : 'ACTIVO'}
+                                                {isPaid ? 'PAGADO' : 'ACTIVO'}
                                             </span>
                                         </div>
 
@@ -954,7 +954,7 @@ const Loans: React.FC = () => {
 
                     const originalDueDate = new Date(selectedLoanHistory.endDate);
                     const calculations = calculateTotalDue(selectedLoanHistory);
-                    const isPaid = selectedLoanHistory.status === 'paid' || calculations.remaining <= 0.01;
+                    const isPaid = calculations.remaining <= 0.01;
                     const isOverdue = !isPaid && new Date() > originalDueDate;
 
                     const totalPrincipalPaid = selectedLoanHistory.payments

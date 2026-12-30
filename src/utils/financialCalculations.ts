@@ -1,5 +1,26 @@
 import type { Activity, Loan, MemberActivity } from '../types';
 
+export const isUtcMidnightDate = (dateStr?: string): boolean => {
+    if (!dateStr) return false;
+    return /^\d{4}-\d{2}-\d{2}$/.test(dateStr) || /T00:00:00(\.0+)?(Z|\+00:00)?$/i.test(dateStr);
+};
+
+export const getYearFromDate = (dateStr?: string): number | null => {
+    if (!dateStr) return null;
+    const d = new Date(dateStr);
+    if (isNaN(d.getTime())) return null;
+    return isUtcMidnightDate(dateStr) ? d.getUTCFullYear() : d.getFullYear();
+};
+
+export const sameActionAlias = (a?: string | null, b?: string | null): boolean =>
+    (a || '') === (b || '');
+
+export const formatSignedMoney = (amount: number): string => {
+    const safe = Number.isFinite(amount) ? amount : 0;
+    const abs = Math.abs(safe).toFixed(2);
+    return safe >= 0 ? `+$${abs}` : `-$${abs}`;
+};
+
 export interface LoanOverdueBreakdownItem {
     date: Date;
     principal: number;
@@ -99,11 +120,18 @@ export const calculateLoanTotalDue = (loan: Loan): LoanDueCalculation => {
 };
 
 /**
+ * Derives whether a loan is fully paid from its actual payments, principal, interest, and mora.
+ */
+export const isLoanPaid = (loan: Loan): boolean => {
+    return calculateLoanTotalDue(loan).remaining <= 0.01;
+};
+
+/**
  * Total principal still owed across all unpaid loans (active or overdue).
  */
 export const calculatePrincipalOutstanding = (loans: Loan[]): number => {
     return loans
-        .filter(l => l.status !== 'paid')
+        .filter(l => !isLoanPaid(l))
         .reduce((total, loan) => {
             const principalPaid = loan.payments
                 .filter(p => p.paymentType === 'principal')
@@ -117,7 +145,7 @@ export const calculatePrincipalOutstanding = (loans: Loan[]): number => {
  */
 export const calculatePendingLoansAmount = (loans: Loan[]): number => {
     return loans
-        .filter(l => l.status !== 'paid')
+        .filter(l => !isLoanPaid(l))
         .reduce((acc, loan) => acc + calculateLoanTotalDue(loan).remaining, 0);
 };
 

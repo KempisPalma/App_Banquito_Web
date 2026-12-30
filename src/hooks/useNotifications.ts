@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useBanquito } from '../context/BanquitoContext';
+import { isLoanPaid } from '../utils/financialCalculations';
 
 
 export interface Notification {
@@ -129,7 +130,7 @@ export const useNotifications = () => {
 
     const dueLoanNotifications = useCallback(() => {
         const now = new Date();
-        let relevantLoans = loans.filter(loan => loan.status !== 'paid');
+        let relevantLoans = loans.filter(loan => !isLoanPaid(loan));
 
         if (currentUser?.role === 'socio' && currentUser.memberId) {
             relevantLoans = relevantLoans.filter(loan =>

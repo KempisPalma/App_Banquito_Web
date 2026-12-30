@@ -156,8 +156,8 @@ const Activities: React.FC = () => {
     const netProfit = totalRevenue - totalInvestment;
     const expectedProfit = (currentMemberActivities.length * (selectedActivity?.ticketPrice || 0) * (selectedActivity?.totalTicketsPerMember || 0)) - totalInvestment;
 
-    const allTicketsPaid = currentMemberActivities.every(ma =>
-        (ma.ticketsSold + ma.ticketsReturned) === (selectedActivity?.totalTicketsPerMember || 0)
+    const allTicketsPaid = currentMemberActivities.length > 0 && currentMemberActivities.every(ma =>
+        (ma.ticketsSold + ma.ticketsReturned) >= (selectedActivity?.totalTicketsPerMember || 0)
     );
 
     // Generate years: Current year - 2 up to Current year + 5
@@ -242,12 +242,9 @@ const Activities: React.FC = () => {
                         style={{ WebkitOverflowScrolling: 'touch' }}
                     >
                         {filteredActivities.map(activity => {
-                            const actRevenue = memberActivities
-                                .filter(ma => ma.activityId === activity.id)
-                                .reduce((acc, curr) => acc + (curr.ticketsSold * activity.ticketPrice), 0);
-                            const isCompleted = memberActivities
-                                .filter(ma => ma.activityId === activity.id)
-                                .every(ma => (ma.ticketsSold + ma.ticketsReturned) === activity.totalTicketsPerMember);
+                            const actRecords = memberActivities.filter(ma => ma.activityId === activity.id);
+                            const actRevenue = actRecords.reduce((acc, curr) => acc + (curr.ticketsSold * activity.ticketPrice), 0);
+                            const isCompleted = actRecords.length > 0 && actRecords.every(ma => (ma.ticketsSold + ma.ticketsReturned) >= activity.totalTicketsPerMember);
 
                             return (
                                 <motion.button
@@ -414,7 +411,9 @@ const Activities: React.FC = () => {
                                             {currentMemberActivities.map((ma, index) => {
                                                 const member = members.find(m => m.id === ma.memberId);
                                                 if (!member) return null;
+                                                const expectedAmount = selectedActivity.totalTicketsPerMember * selectedActivity.ticketPrice;
                                                 const totalToPay = ma.ticketsSold * selectedActivity.ticketPrice;
+                                                const remainingAmount = Math.max(0, expectedAmount - totalToPay);
                                                 const isFullyAccounted = (ma.ticketsSold + ma.ticketsReturned) === selectedActivity.totalTicketsPerMember;
 
                                                 return (
@@ -458,14 +457,14 @@ const Activities: React.FC = () => {
                                                             <span className="font-bold text-emerald-700">${totalToPay.toFixed(2)}</span>
                                                         </td>
                                                         <td className="px-6 py-5 text-center bg-blue-50/50">
-                                                            <span className="font-bold text-blue-700">${(selectedActivity.totalTicketsPerMember * selectedActivity.ticketPrice).toFixed(2)}</span>
+                                                            <span className="font-bold text-blue-700">${expectedAmount.toFixed(2)}</span>
                                                         </td>
                                                         <td className="px-6 py-5 text-center bg-orange-50/50">
-                                                            <span className={`font-bold ${((selectedActivity.totalTicketsPerMember * selectedActivity.ticketPrice) - totalToPay) > 0
+                                                            <span className={`font-bold ${remainingAmount > 0
                                                                 ? 'text-orange-700'
                                                                 : 'text-emerald-700'
                                                                 }`}>
-                                                                ${((selectedActivity.totalTicketsPerMember * selectedActivity.ticketPrice) - totalToPay).toFixed(2)}
+                                                                ${remainingAmount.toFixed(2)}
                                                             </span>
                                                         </td>
                                                         <td className="px-6 py-5 text-center">
@@ -474,12 +473,12 @@ const Activities: React.FC = () => {
                                                                     <CheckCircle size={12} className="mr-1" />
                                                                     Completado
                                                                 </span>
-                                                            ) : totalToPay > (selectedActivity.totalTicketsPerMember * selectedActivity.ticketPrice) ? (
+                                                            ) : totalToPay > expectedAmount ? (
                                                                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-100 text-blue-800">
                                                                     <CheckCircle size={12} className="mr-1" />
                                                                     Superó Meta
                                                                 </span>
-                                                            ) : currentUser?.role === 'socio' && currentUser.memberId === ma.memberId && totalToPay < (selectedActivity.totalTicketsPerMember * selectedActivity.ticketPrice) ? (
+                                                            ) : currentUser?.role === 'socio' && currentUser.memberId === ma.memberId && totalToPay < expectedAmount ? (
                                                                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
                                                                     <AlertTriangle size={12} className="mr-1" />
                                                                     Falta Pagar

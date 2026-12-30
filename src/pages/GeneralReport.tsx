@@ -8,41 +8,49 @@ import { printGeneralReport, printMemberReport } from '../utils/generalReportPri
 import {
     calculatePendingActivitiesAmount,
     calculatePendingLoansAmount,
-    calculatePrincipalOutstanding
+    calculatePrincipalOutstanding,
+    formatSignedMoney,
+    getYearFromDate,
+    sameActionAlias
 } from '../utils/financialCalculations';
 
-const StatCard: React.FC<{ title: string; value: string; icon: any; color: string; subtitle?: string; children?: React.ReactNode }> = ({ title, value, icon: Icon, color, subtitle, children }) => {
+const StatCard: React.FC<{ title: string; value: string; icon: any; color: string; subtitle?: string; badge?: React.ReactNode; children?: React.ReactNode }> = ({ title, value, icon: Icon, color, subtitle, badge, children }) => {
     const getStyle = (colorClass: string) => {
         switch (colorClass) {
             case 'bg-blue-500': return {
                 gradient: 'from-blue-500 to-blue-600',
                 shadow: 'shadow-blue-500/30',
                 text: 'text-blue-600',
-                bg: 'bg-blue-50'
+                bg: 'bg-blue-50',
+                badge: 'bg-blue-50 text-blue-700 border-blue-200/80'
             };
             case 'bg-emerald-500': return {
                 gradient: 'from-emerald-500 to-emerald-600',
                 shadow: 'shadow-emerald-500/30',
                 text: 'text-emerald-600',
-                bg: 'bg-emerald-50'
+                bg: 'bg-emerald-50',
+                badge: 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
             };
             case 'bg-purple-500': return {
                 gradient: 'from-purple-500 to-purple-600',
                 shadow: 'shadow-purple-500/30',
                 text: 'text-purple-600',
-                bg: 'bg-purple-50'
+                bg: 'bg-purple-50',
+                badge: 'bg-purple-50 text-purple-700 border-purple-200/80'
             };
             case 'bg-rose-500': return {
                 gradient: 'from-rose-500 to-rose-600',
                 shadow: 'shadow-rose-500/30',
                 text: 'text-rose-600',
-                bg: 'bg-rose-50'
+                bg: 'bg-rose-50',
+                badge: 'bg-rose-50 text-rose-700 border-rose-200/80'
             };
             default: return {
                 gradient: 'from-slate-500 to-slate-600',
                 shadow: 'shadow-slate-500/30',
                 text: 'text-slate-600',
-                bg: 'bg-slate-50'
+                bg: 'bg-slate-50',
+                badge: 'bg-slate-50 text-slate-700 border-slate-200/80'
             };
         }
     };
@@ -54,10 +62,15 @@ const StatCard: React.FC<{ title: string; value: string; icon: any; color: strin
             <div className={`absolute -right-6 -top-6 w-24 h-24 rounded-full opacity-0 group-hover:opacity-5 transition-opacity duration-500 bg-gradient-to-br ${style.gradient}`} />
 
             <div className="relative z-10 p-4 pb-3.5 flex-1 flex flex-col">
-                <div className="flex justify-between items-start mb-3">
-                    <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${style.gradient} flex items-center justify-center shadow-md ${style.shadow} group-hover:scale-105 transition-transform duration-300`}>
+                <div className="flex justify-between items-start gap-2 mb-3">
+                    <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${style.gradient} flex items-center justify-center shadow-md ${style.shadow} group-hover:scale-105 transition-transform duration-300 shrink-0`}>
                         <Icon size={20} className="text-white" />
                     </div>
+                    {badge && (
+                        <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border shadow-sm whitespace-nowrap ${style.badge}`}>
+                            {badge}
+                        </span>
+                    )}
                 </div>
 
                 <div className="space-y-0.5">
@@ -98,11 +111,11 @@ const GeneralReport: React.FC = () => {
     // 1. Savings per Identity (Weekly + Monthly Fees)
     const getIdentitySavings = (memberId: string, actionAlias?: string) => {
         const weekly = weeklyPayments
-            .filter(p => p.memberId === memberId && p.year === selectedYear && p.actionAlias === actionAlias)
+            .filter(p => p.memberId === memberId && p.year === selectedYear && sameActionAlias(p.actionAlias, actionAlias))
             .reduce((acc: number, curr: any) => acc + curr.amount, 0);
 
         const monthly = monthlyFees
-            .filter(f => f.memberId === memberId && f.year === selectedYear && f.actionAlias === actionAlias)
+            .filter(f => f.memberId === memberId && f.year === selectedYear && sameActionAlias(f.actionAlias, actionAlias))
             .reduce((acc: number, curr: any) => acc + curr.amount, 0);
 
         return { weekly, monthly, total: weekly + monthly };
@@ -118,47 +131,50 @@ const GeneralReport: React.FC = () => {
         // Interest collected this year (Profit)
         const interestCollected = yearLoans.reduce((total, loan) => {
             const interestPayments = loan.payments
-                .filter(p => new Date(p.date).getFullYear() === selectedYear && p.paymentType === 'interest')
+                .filter(p => getYearFromDate(p.date) === selectedYear && p.paymentType === 'interest')
                 .reduce((acc: number, curr: any) => acc + curr.amount, 0);
             return total + interestPayments;
         }, 0);
 
-        // Total amount ever lent (Volume)
-        const totalLentVolume = yearLoans
-            .filter(l => new Date(l.startDate).getFullYear() === selectedYear)
-            .reduce((acc: number, curr: any) => acc + curr.amount, 0);
+        // Total amount ever lent (Volume) and loan count in selected year
+        const loansStartedInYear = yearLoans.filter(l => getYearFromDate(l.startDate) === selectedYear);
+        const totalLentVolume = loansStartedInYear.reduce((acc: number, curr: any) => acc + curr.amount, 0);
 
-        return { principalOutstanding, interestCollected, totalLentVolume };
+        return { principalOutstanding, interestCollected, totalLentVolume, count: loansStartedInYear.length };
     }, [loans, selectedYear]);
 
     // 3. Activity Calculations
     const activityStats = useMemo(() => {
-        const yearActivities = activities.filter(a => new Date(a.date).getFullYear() === selectedYear);
+        const yearActivities = activities.filter(a => getYearFromDate(a.date) === selectedYear);
 
-        const totalRevenue = yearActivities.reduce((total, activity) => {
+        let totalRevenue = 0;
+        let totalInvestment = 0;
+        let netNewInflow = 0;
+        let unrecoveredInvestment = 0;
+
+        yearActivities.forEach(activity => {
             const sales = memberActivities
                 .filter(ma => ma.activityId === activity.id)
                 .reduce((acc: number, curr: any) => acc + (curr.ticketsSold * activity.ticketPrice), 0);
-            return total + sales;
-        }, 0);
+            const investment = activity.investment || 0;
+            totalRevenue += sales;
+            totalInvestment += investment;
+            const diff = sales - investment;
+            if (diff >= 0) {
+                netNewInflow += diff;
+            } else {
+                unrecoveredInvestment += -diff;
+            }
+        });
 
-        const totalInvestment = yearActivities.reduce((acc: number, curr: any) => acc + (curr.investment || 0), 0);
         const netProfit = totalRevenue - totalInvestment;
 
-        return { totalRevenue, totalInvestment, netProfit, count: yearActivities.length };
+        return { totalRevenue, totalInvestment, netProfit, netNewInflow, unrecoveredInvestment, count: yearActivities.length };
     }, [activities, memberActivities, selectedYear]);
 
     // 3.5 Expense Calculations
     const expenseStats = useMemo(() => {
-        const isUtcMidnight = (dateStr: string) =>
-            /^\d{4}-\d{2}-\d{2}$/.test(dateStr) || /T00:00:00(\.0+)?(Z|\+00:00)?$/i.test(dateStr);
-
-        const yearExpenses = expenses.filter(e => {
-            const d = new Date(e.date);
-            if (isNaN(d.getTime())) return false;
-            const yr = isUtcMidnight(e.date) ? d.getUTCFullYear() : d.getFullYear();
-            return yr === selectedYear;
-        });
+        const yearExpenses = expenses.filter(e => getYearFromDate(e.date) === selectedYear);
 
         const totalExpenses = yearExpenses.reduce((acc, e) => acc + e.amount, 0);
         return { totalExpenses, count: yearExpenses.length };
@@ -175,6 +191,7 @@ const GeneralReport: React.FC = () => {
     const loanSharePerIdentity = allIdentities.length > 0 ? loanStats.interestCollected / allIdentities.length : 0;
 
     const activitySharePerIdentity = allIdentities.length > 0 ? activityStats.netProfit / allIdentities.length : 0;
+    const earnedActivitySharePerIdentity = allIdentities.length > 0 ? activityStats.netNewInflow / allIdentities.length : 0;
 
     const expenseSharePerIdentity = allIdentities.length > 0 ? expenseStats.totalExpenses / allIdentities.length : 0;
 
@@ -214,15 +231,22 @@ const GeneralReport: React.FC = () => {
     // "Debería tener" (Total Assets) = Total Savings + Total Profits (Loan Interest + Activity Net Profit) - Operating Expenses
     // "Se tiene" (Cash/Liquidity) = Total Assets - Principal Outstanding.
 
+    const totalGrossIncome = grandTotalSavings + loanStats.interestCollected + activityStats.netNewInflow;
     const totalAssets = grandTotalSavings + loanStats.interestCollected + activityStats.netProfit - expenseStats.totalExpenses;
     const cashOnHand = totalAssets - loanStats.principalOutstanding;
+
+    const cashOutflowsParts = [
+        loanStats.principalOutstanding > 0 ? `$${loanStats.principalOutstanding.toFixed(2)} prestado` : null,
+        activityStats.unrecoveredInvestment > 0 ? `$${activityStats.unrecoveredInvestment.toFixed(2)} en actividades` : null,
+        expenseStats.totalExpenses > 0 ? `$${expenseStats.totalExpenses.toFixed(2)} en gastos` : null,
+    ].filter(Boolean);
 
     const pendingLoansAmount = useMemo(() => {
         return calculatePendingLoansAmount(loans);
     }, [loans]);
 
     const pendingActivitiesAmount = useMemo(() => {
-        const yearActivities = activities.filter(a => new Date(a.date).getFullYear() === selectedYear);
+        const yearActivities = activities.filter(a => getYearFromDate(a.date) === selectedYear);
         return calculatePendingActivitiesAmount(yearActivities, memberActivities);
     }, [activities, memberActivities, selectedYear]);
 
@@ -295,34 +319,38 @@ const GeneralReport: React.FC = () => {
             {/* Summary Cards */}
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
                 <StatCard
-                    title="Total Actual del Banquito"
-                    value={`$${totalAssets.toFixed(2)}`}
+                    title="Total Ingresado al Banquito"
+                    value={`$${totalGrossIncome.toFixed(2)}`}
                     icon={Wallet}
                     color="bg-blue-500"
-                    subtitle="Aportes + ganancias ya cobradas − gastos"
+                    subtitle={`Aportes ($${grandTotalSavings.toFixed(2)}) + Int. préstamos ($${loanStats.interestCollected.toFixed(2)}) + Gan. act. ($${activityStats.netNewInflow.toFixed(2)})`}
                 >
-                    <div className="space-y-1.5 text-xs">
-                        <div className="flex justify-between items-center gap-2">
-                            <span className="text-slate-600">En Caja (Disponible hoy)</span>
-                            <span className="font-bold text-slate-800 tabular-nums whitespace-nowrap">${cashOnHand.toFixed(2)}</span>
-                        </div>
-                        <div className="flex justify-between items-center gap-2">
-                            <span className="text-slate-600">+ Capital Prestado (En calle)</span>
-                            <span className="font-bold text-slate-800 tabular-nums whitespace-nowrap">${loanStats.principalOutstanding.toFixed(2)}</span>
+                    <div className="space-y-2 text-xs">
+                        <div>
+                            <div className="flex justify-between items-center gap-2">
+                                <span className="text-slate-700 font-semibold">En Caja (Disponible)</span>
+                                <span className="font-bold text-slate-900 tabular-nums whitespace-nowrap">${cashOnHand.toFixed(2)}</span>
+                            </div>
+                            {cashOutflowsParts.length > 0 && (
+                                <p className="text-[10px] text-slate-500 mt-0.5 leading-snug">
+                                    Salidas: {cashOutflowsParts.join(' · ')}
+                                </p>
+                            )}
                         </div>
 
-                        <div className="pt-1.5 mt-1 border-t border-slate-200/70 space-y-1">
+                        <div className="pt-1.5 border-t border-slate-200/70 space-y-1">
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Pendiente por cobrar</p>
                             <div className="flex justify-between items-center gap-2">
-                                <span className="text-slate-500">Por Cobrar Préstamos (Cap.+Int.)</span>
+                                <span className="text-slate-600">Préstamos (Cap.+Int.)</span>
                                 <span className="font-bold text-slate-700 tabular-nums whitespace-nowrap">${pendingLoansAmount.toFixed(2)}</span>
                             </div>
                             <div className="flex justify-between items-center gap-2">
-                                <span className="text-slate-500">Por Cobrar Actividades</span>
+                                <span className="text-slate-600">Actividades</span>
                                 <span className="font-bold text-slate-700 tabular-nums whitespace-nowrap">${pendingActivitiesAmount.toFixed(2)}</span>
                             </div>
                         </div>
 
-                        <div className="pt-1.5 mt-1.5 border-t border-dashed border-blue-200">
+                        <div className="pt-1.5 border-t border-dashed border-blue-200">
                             <div className="flex justify-between items-center gap-2">
                                 <span className="text-blue-800 font-bold whitespace-nowrap">Total al Cobrar Todo:</span>
                                 <span className="text-base font-black text-blue-600 tabular-nums whitespace-nowrap">${projectedTotal.toFixed(2)}</span>
@@ -339,21 +367,27 @@ const GeneralReport: React.FC = () => {
                     value={`$${loanStats.interestCollected.toFixed(2)}`}
                     icon={TrendingUp}
                     color="bg-emerald-500"
-                    subtitle={`Ya cobrado · +$${loanSharePerIdentity.toFixed(2)} por acción (${allIdentities.length} acciones)`}
+                    badge={
+                        <>
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                            {loanStats.count} {loanStats.count === 1 ? 'préstamo realizado' : 'préstamos realizados'}
+                        </>
+                    }
+                    subtitle={`Ya cobrado · ${formatSignedMoney(loanSharePerIdentity)} por acción (${allIdentities.length} acciones)`}
                 >
                     <div className="space-y-1.5 text-xs">
                         <div className="flex justify-between items-center gap-2">
-                            <span className="text-emerald-700/80">Capital Pendiente</span>
+                            <span className="text-emerald-700/80">Capital propio prestado</span>
                             <span className="font-bold text-emerald-700 tabular-nums whitespace-nowrap">${loanStats.principalOutstanding.toFixed(2)}</span>
                         </div>
                         <div className="flex justify-between items-center gap-2">
-                            <span className="text-emerald-700/80">Interés / Mora por Cobrar</span>
+                            <span className="text-emerald-700/80">Interés / Mora por cobrar</span>
                             <span className="font-bold text-emerald-700 tabular-nums whitespace-nowrap">
                                 +${Math.max(0, pendingLoansAmount - loanStats.principalOutstanding).toFixed(2)}
                             </span>
                         </div>
                         <div className="flex justify-between items-center gap-2 pt-1 border-t border-emerald-200/50">
-                            <span className="text-emerald-700/80">Prestado en {selectedYear}</span>
+                            <span className="text-emerald-700/80">Total prestado {selectedYear}</span>
                             <span className="font-bold text-emerald-700 tabular-nums whitespace-nowrap">${loanStats.totalLentVolume.toFixed(2)}</span>
                         </div>
                     </div>
@@ -361,23 +395,33 @@ const GeneralReport: React.FC = () => {
 
                 <StatCard
                     title="Ganancias Actividades"
-                    value={`$${activityStats.netProfit.toFixed(2)}`}
+                    value={`$${activityStats.netNewInflow.toFixed(2)}`}
                     icon={Gift}
                     color="bg-purple-500"
-                    subtitle={`+$${activitySharePerIdentity.toFixed(2)} por acción (${allIdentities.length} acciones)`}
+                    badge={
+                        <>
+                            <span className="w-1.5 h-1.5 rounded-full bg-purple-500" />
+                            {activityStats.count} {activityStats.count === 1 ? 'actividad realizada' : 'actividades realizadas'}
+                        </>
+                    }
+                    subtitle={`Ya cobrado · +$${earnedActivitySharePerIdentity.toFixed(2)} por acción (${allIdentities.length} acciones)`}
                 >
-                    <div className="space-y-1 text-xs">
+                    <div className="space-y-1.5 text-xs">
+                        <div className="flex justify-between items-center gap-2">
+                            <span className="text-purple-700/80">Capital invertido actual</span>
+                            <span className="font-bold text-purple-700 tabular-nums whitespace-nowrap">${activityStats.unrecoveredInvestment.toFixed(2)}</span>
+                        </div>
+                        <div className="flex justify-between items-center gap-2">
+                            <span className="text-purple-700/80">Boletos por cobrar</span>
+                            <span className="font-bold text-purple-700 tabular-nums whitespace-nowrap">${pendingActivitiesAmount.toFixed(2)}</span>
+                        </div>
                         <div className="flex justify-between items-center gap-2">
                             <span className="text-purple-700/80">Ingresos Totales</span>
                             <span className="font-bold text-purple-700 tabular-nums whitespace-nowrap">${activityStats.totalRevenue.toFixed(2)}</span>
                         </div>
-                        <div className="flex justify-between items-center gap-2">
-                            <span className="text-purple-700/80">Inversión Total</span>
-                            <span className="font-bold text-purple-700 tabular-nums whitespace-nowrap">${activityStats.totalInvestment.toFixed(2)}</span>
-                        </div>
                         <div className="flex justify-between items-center gap-2 pt-1 border-t border-purple-200/50">
-                            <span className="text-purple-700/80">Actividades Realizadas</span>
-                            <span className="font-bold text-purple-700 tabular-nums">{activityStats.count}</span>
+                            <span className="text-purple-700/80">Invertido acumulado {selectedYear}</span>
+                            <span className="font-bold text-purple-700 tabular-nums whitespace-nowrap">${activityStats.totalInvestment.toFixed(2)}</span>
                         </div>
                     </div>
                 </StatCard>
@@ -387,15 +431,17 @@ const GeneralReport: React.FC = () => {
                     value={`-$${expenseStats.totalExpenses.toFixed(2)}`}
                     icon={Receipt}
                     color="bg-rose-500"
+                    badge={
+                        <>
+                            <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+                            {expenseStats.count} {expenseStats.count === 1 ? 'gasto registrado' : 'gastos registrados'}
+                        </>
+                    }
                     subtitle={`-$${expenseSharePerIdentity.toFixed(2)} por acción (${allIdentities.length} acciones)`}
                 >
                     <div className="space-y-1 text-xs">
                         <div className="flex justify-between items-center gap-2">
-                            <span className="text-rose-700/80">Gastos registrados {selectedYear}</span>
-                            <span className="font-bold text-rose-700 tabular-nums">{expenseStats.count}</span>
-                        </div>
-                        <div className="flex justify-between items-center gap-2">
-                            <span className="text-rose-700/80">Impacto en Caja</span>
+                            <span className="text-rose-700/80">Impacto en Caja ({selectedYear})</span>
                             <span className="font-bold text-rose-700 tabular-nums whitespace-nowrap">-${expenseStats.totalExpenses.toFixed(2)}</span>
                         </div>
                         <p className="text-[11px] text-rose-600/80 mt-1.5 pt-1.5 border-t border-rose-200/50 leading-snug">
@@ -407,50 +453,62 @@ const GeneralReport: React.FC = () => {
 
             {/* Step-by-Step Financial Summary */}
             <Card className="border border-slate-200/70 bg-white/80 backdrop-blur-sm">
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 mb-4">
-                    <div>
-                        <h2 className="text-lg font-bold text-slate-800">Resumen del Cálculo {selectedYear} (Paso a Paso)</h2>
-                        <p className="text-xs text-slate-500">
-                            Así se forma el total a repartir entre las {allIdentities.length} acciones registradas:
-                        </p>
-                    </div>
-                    <span className="text-xs font-semibold px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100 self-start">
-                        Total a Repartir: ${totalAssets.toFixed(2)}
-                    </span>
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-center">
-                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70">
-                        <p className="text-[11px] font-semibold text-slate-500 uppercase">+ Aportes Socios</p>
-                        <p className="text-lg font-black text-slate-800 mt-0.5">${grandTotalSavings.toFixed(2)}</p>
-                    </div>
-                    <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200/60">
-                        <p className="text-[11px] font-semibold text-emerald-700 uppercase">+ Interés Préstamos</p>
-                        <p className="text-lg font-black text-emerald-700 mt-0.5">+${loanStats.interestCollected.toFixed(2)}</p>
-                    </div>
-                    <div className="p-3 rounded-xl bg-purple-50/70 border border-purple-200/60">
-                        <p className="text-[11px] font-semibold text-purple-700 uppercase">+ Gan. Actividades</p>
-                        <p className="text-lg font-black text-purple-700 mt-0.5">+${activityStats.netProfit.toFixed(2)}</p>
-                    </div>
-                    <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200/60">
-                        <p className="text-[11px] font-semibold text-rose-700 uppercase">− Gastos Banquito</p>
-                        <p className="text-lg font-black text-rose-700 mt-0.5">-${expenseStats.totalExpenses.toFixed(2)}</p>
-                    </div>
-                    <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 col-span-2 sm:col-span-1">
-                        <p className="text-[11px] font-semibold text-blue-800 uppercase">= Total Actual (Hoy)</p>
-                        <p className="text-lg font-black text-blue-700 mt-0.5">${totalAssets.toFixed(2)}</p>
-                    </div>
-                </div>
-                {(pendingLoansAmount > 0.005 || pendingActivitiesAmount > 0.005) && (
-                    <div className="mt-3 px-3.5 py-2.5 rounded-xl bg-blue-50/60 border border-blue-100 text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2">
-                        <span>
-                            <strong>¿Por qué Total al Cobrar Todo es ${projectedTotal.toFixed(2)}?</strong> Aún faltan por cobrar{' '}
-                            <strong className="text-blue-700">+${Math.max(0, projectedTotal - totalAssets).toFixed(2)}</strong> en intereses, moras o actividades pendientes.
-                        </span>
-                        <span className="text-slate-500 whitespace-nowrap">
-                            En Caja: <strong>${cashOnHand.toFixed(2)}</strong> + Capital en calle: <strong>${loanStats.principalOutstanding.toFixed(2)}</strong> = <strong>${totalAssets.toFixed(2)}</strong>
-                        </span>
-                    </div>
-                )}
+                {(() => {
+                    const loanNetCash = loanStats.interestCollected - loanStats.principalOutstanding;
+                    return (
+                        <>
+                            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 mb-4">
+                                <div>
+                                    <h2 className="text-lg font-bold text-slate-800">Resumen del Cálculo {selectedYear} (Paso a Paso)</h2>
+                                    <p className="text-xs text-slate-500">
+                                        Movimientos reales en caja hoy ({allIdentities.length} {allIdentities.length === 1 ? 'acción registrada' : 'acciones registradas'}):
+                                    </p>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2 self-start">
+                                    <span className="text-xs font-semibold px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
+                                        Total a Repartir (tabla): ${totalAssets.toFixed(2)}
+                                    </span>
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-center">
+                                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70">
+                                    <p className="text-[11px] font-semibold text-slate-500 uppercase">+ Aportes Socios</p>
+                                    <p className="text-lg font-black text-slate-800 mt-0.5">${grandTotalSavings.toFixed(2)}</p>
+                                </div>
+                                <div className={`p-3 rounded-xl border ${loanNetCash < 0 ? 'bg-amber-50/70 border-amber-200/60' : 'bg-emerald-50/70 border-emerald-200/60'}`}>
+                                    <p className={`text-[11px] font-semibold uppercase ${loanNetCash < 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
+                                        +/− Préstamos
+                                    </p>
+                                    <p className={`text-lg font-black mt-0.5 ${loanNetCash < 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
+                                        {formatSignedMoney(loanNetCash)}
+                                    </p>
+                                    {loanStats.principalOutstanding > 0 && (
+                                        <p className={`text-[10px] mt-0.5 ${loanNetCash < 0 ? 'text-amber-600/90' : 'text-emerald-600/80'}`}>
+                                            {loanStats.interestCollected > 0
+                                                ? `+$${loanStats.interestCollected.toFixed(2)} int. · -$${loanStats.principalOutstanding.toFixed(2)} prestado`
+                                                : 'Capital en calle'}
+                                        </p>
+                                    )}
+                                </div>
+                                <div className="p-3 rounded-xl bg-purple-50/70 border border-purple-200/60">
+                                    <p className="text-[11px] font-semibold text-purple-700 uppercase">+/− Actividades</p>
+                                    <p className="text-lg font-black text-purple-700 mt-0.5">{formatSignedMoney(activityStats.netProfit)}</p>
+                                    {activityStats.netProfit < 0 && (
+                                        <p className="text-[10px] text-purple-600/80 mt-0.5">Inv. por recuperar</p>
+                                    )}
+                                </div>
+                                <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200/60">
+                                    <p className="text-[11px] font-semibold text-rose-700 uppercase">− Gastos Banquito</p>
+                                    <p className="text-lg font-black text-rose-700 mt-0.5">-${expenseStats.totalExpenses.toFixed(2)}</p>
+                                </div>
+                                <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 col-span-2 sm:col-span-1">
+                                    <p className="text-[11px] font-semibold text-blue-800 uppercase">= En Caja (Hoy)</p>
+                                    <p className="text-lg font-black text-blue-700 mt-0.5">${cashOnHand.toFixed(2)}</p>
+                                </div>
+                            </div>
+                        </>
+                    );
+                })()}
             </Card>
 
             {/* Main Table */}
@@ -458,7 +516,7 @@ const GeneralReport: React.FC = () => {
                 <div className="px-6 py-4 border-b border-slate-200/60 bg-white/60 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                     <h3 className="font-bold text-slate-800 text-base">Distribución por Socio / Acción</h3>
                     <p className="text-xs text-slate-500">
-                        Fórmula: Ahorro + Préstamos (+${loanSharePerIdentity.toFixed(2)}) + Actividades (+${activitySharePerIdentity.toFixed(2)}) − Gastos (-${expenseSharePerIdentity.toFixed(2)})
+                        Fórmula: Ahorro + Préstamos ({formatSignedMoney(loanSharePerIdentity)}) + Actividades ({formatSignedMoney(activitySharePerIdentity)}) − Gastos (${expenseSharePerIdentity.toFixed(2)})
                     </p>
                 </div>
                 <div className="overflow-x-auto">

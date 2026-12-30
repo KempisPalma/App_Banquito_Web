@@ -2,7 +2,11 @@ import type { Member, WeeklyPayment, MonthlyFee, Loan, Activity, MemberActivity,
 import {
     calculateLoanTotalDue,
     calculatePendingLoansAmount,
-    calculatePrincipalOutstanding
+    calculatePrincipalOutstanding,
+    getYearFromDate,
+    isLoanPaid,
+    isUtcMidnightDate,
+    sameActionAlias
 } from './financialCalculations';
 
 export interface GeneralReportPrintInput {
@@ -54,21 +58,11 @@ const formatCompactNumber = (amount: number): string => {
     return Number.isInteger(amount) ? String(amount) : amount.toFixed(2);
 };
 
-const isUtcMidnight = (dateStr: string): boolean =>
-    /^\d{4}-\d{2}-\d{2}$/.test(dateStr) || /T00:00:00(\.0+)?(Z|\+00:00)?$/i.test(dateStr);
-
-const getYearFromDate = (dateStr?: string): number | null => {
-    if (!dateStr) return null;
-    const d = new Date(dateStr);
-    if (isNaN(d.getTime())) return null;
-    return isUtcMidnight(dateStr) ? d.getUTCFullYear() : d.getFullYear();
-};
-
 const formatDate = (dateStr?: string): string => {
     if (!dateStr) return '-';
     const d = new Date(dateStr);
     if (isNaN(d.getTime())) return '-';
-    if (isUtcMidnight(dateStr)) {
+    if (isUtcMidnightDate(dateStr)) {
         const dd = String(d.getUTCDate()).padStart(2, '0');
         const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
         const yyyy = d.getUTCFullYear();
@@ -80,7 +74,7 @@ const formatDate = (dateStr?: string): string => {
     return `${dd}/${mm}/${yyyy}`;
 };
 
-const sameAlias = (a?: string | null, b?: string | null): boolean => (a || '') === (b || '');
+const sameAlias = sameActionAlias;
 
 export const buildGeneralReportHtml = ({
     year,
@@ -125,7 +119,7 @@ export const buildGeneralReportHtml = ({
     const yearLoans = loans.filter(l => {
         const startYr = getYearFromDate(l.startDate);
         const hasPaymentInYear = l.payments.some(p => getYearFromDate(p.date) === year);
-        return startYr === year || hasPaymentInYear || l.status !== 'paid';
+        return startYr === year || hasPaymentInYear || !isLoanPaid(l);
     }).slice().sort((a, b) => new Date(a.startDate).getTime() - new Date(b.startDate).getTime());
 
     const totalLentVolume = loans
@@ -345,7 +339,7 @@ export const buildGeneralReportHtml = ({
         }
     });
 
-    const unpaidLoans = loans.filter(l => l.status !== 'paid');
+    const unpaidLoans = loans.filter(l => !isLoanPaid(l));
     if (unpaidLoans.length > 0) {
         observations.push(`<strong>Préstamos pendientes:</strong> existen ${unpaidLoans.length} préstamo(s) sin cancelar por un saldo estimado de ${formatMoney(pendingLoansAmount)}.`);
     }
@@ -409,13 +403,15 @@ export const buildGeneralReportHtml = ({
                 : (loan.clientName || 'Externo').trim();
             const principalPaid = loan.payments.filter(p => p.paymentType === 'principal').reduce((a, b) => a + b.amount, 0);
             const interestPaid = loan.payments.filter(p => p.paymentType === 'interest').reduce((a, b) => a + b.amount, 0);
-            const remaining = loan.status === 'paid' ? 0 : calculateLoanTotalDue(loan).remaining;
+            const paid = isLoanPaid(loan);
+            const remaining = paid ? 0 : calculateLoanTotalDue(loan).remaining;
             const sortedPayments = loan.payments.slice().sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
             const lastPayDate = sortedPayments[0]?.date || loan.lastPaymentDate;
 
-            const statusBadge = loan.status === 'paid'
+            const isOverdue = !paid && loan.endDate && new Date() > new Date(loan.endDate);
+            const statusBadge = paid
                 ? '<span class="badge badge-emerald">Pagado</span>'
-                : loan.status === 'overdue'
+                : isOverdue
                     ? '<span class="badge badge-red">Vencido</span>'
                     : '<span class="badge badge-amber">Activo</span>';
 
@@ -467,7 +463,7 @@ export const buildGeneralReportHtml = ({
             <div class="subcard avoid-break">
                 <div class="subcard-header">
                     <span><strong>${escapeHtml(borrowerName)}</strong> — ${formatMoney(loan.amount)} al ${loan.interestRate}%</span>
-                    <span class="muted">${formatDate(loan.startDate)} al ${formatDate(loan.endDate)} (${loan.status === 'paid' ? 'Pagado' : 'Activo'})</span>
+                    <span class="muted">${formatDate(loan.startDate)} al ${formatDate(loan.endDate)} (${isLoanPaid(loan) ? 'Pagado' : 'Activo'})</span>
                 </div>
                 <table class="compact-table">
                     <thead>
@@ -1059,7 +1055,7 @@ export const buildGeneralReportHtml = ({
     </table>
     <div class="note-box">
         <strong>Estado de cartera:</strong> Capital pendiente de préstamos activos: <strong>${formatMoney(principalOutstanding)}</strong>.
-        Préstamos pagados completamente: <strong>${loans.filter(l => l.status === 'paid').length}</strong> de <strong>${loans.length}</strong>.
+        Préstamos pagados completamente: <strong>${loans.filter(l => isLoanPaid(l)).length}</strong> de <strong>${loans.length}</strong>.
         Las cifras de intereses y ganancias de actividades se distribuyen equitativamente entre las <strong>${totalActions}</strong> acciones registradas.
     </div>
 

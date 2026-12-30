@@ -9,7 +9,8 @@ import {
     calculateLoanTotalDue,
     calculatePendingActivitiesAmount,
     calculatePendingLoansAmount,
-    calculatePrincipalOutstanding
+    calculatePrincipalOutstanding,
+    isLoanPaid
 } from '../utils/financialCalculations';
 
 const StatCard: React.FC<{ title: string; value: string; icon: any; color: string; trend?: string; onClick?: () => void; children?: React.ReactNode }> = ({ title, value, icon: Icon, color, trend, onClick, children }) => {
@@ -208,7 +209,7 @@ const Dashboard: React.FC = () => {
     const projectedTotal = cashOnHand + pendingLoansAmount + pendingActivitiesAmount;
 
     const activeLoans = React.useMemo(() => {
-        return filteredLoans.filter(l => l.status !== 'paid').length;
+        return filteredLoans.filter(l => !isLoanPaid(l)).length;
     }, [filteredLoans]);
 
     // Activities with at least one member that hasn't completed all payments
@@ -333,7 +334,7 @@ const Dashboard: React.FC = () => {
                     </div>
 
                     <div className="space-y-3">
-                        {filteredLoans.filter(l => l.status !== 'paid').slice(0, 5).map((loan) => {
+                        {filteredLoans.filter(l => !isLoanPaid(l)).slice(0, 5).map((loan) => {
                             const member = loan.borrowerType === 'member' ? members.find(m => m.id === loan.memberId) : null;
                             const borrowerName = loan.borrowerType === 'member' ? (member?.name || 'Socio Desconocido') : loan.clientName;
                             const { totalDue, remaining } = calculateLoanTotalDue(loan);
@@ -369,7 +370,7 @@ const Dashboard: React.FC = () => {
                                 </div>
                             );
                         })}
-                        {filteredLoans.filter(l => l.status !== 'paid').length === 0 && (
+                        {filteredLoans.filter(l => !isLoanPaid(l)).length === 0 && (
                             <div className="text-center py-8 text-slate-400">
                                 <AlertCircle size={48} className="mx-auto mb-2 opacity-20" />
                                 <p className="text-sm">No tienes préstamos pendientes</p>
@@ -635,13 +636,13 @@ const Dashboard: React.FC = () => {
                 title={isSocio ? "Mis Préstamos Activos" : "Préstamos Activos"}
             >
                 <div className="space-y-3 max-h-[60vh] overflow-y-auto pr-1">
-                    {filteredLoans.filter(l => l.status !== 'paid').length === 0 ? (
+                    {filteredLoans.filter(l => !isLoanPaid(l)).length === 0 ? (
                         <div className="text-center py-10 text-slate-400">
                             <AlertCircle size={40} className="mx-auto mb-2 opacity-20" />
                             <p className="text-sm">No hay préstamos activos</p>
                         </div>
                     ) : (
-                        filteredLoans.filter(l => l.status !== 'paid').map(loan => {
+                        filteredLoans.filter(l => !isLoanPaid(l)).map(loan => {
                             const member = loan.borrowerType === 'member' ? members.find(m => m.id === loan.memberId) : null;
                             const borrowerName = loan.borrowerType === 'member' ? (member?.name || 'Socio Desconocido') : loan.clientName;
                             const { remaining } = calculateLoanTotalDue(loan);

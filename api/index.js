@@ -990,39 +990,55 @@ app.delete('/api/loans/:id', async (req, res) => {
     }
 });
 
-// Helper to calculate total due including accumulated overdue interest
-const calculateBackendTotalDue = (loanObj, paymentsList) => {
-    const endDate = new Date(loanObj.end_date);
+// Helper to calculate total due, pending balances, and status from persisted loan_payments
+const computeLoanStateFromPayments = (loanObj, paymentsList) => {
     const now = new Date();
-    const interestRate = parseFloat(loanObj.interest_rate);
-    const amountOriginal = parseFloat(loanObj.amount);
+    const interestRate = parseFloat(loanObj.interest_rate) || 0;
+    const amountOriginal = parseFloat(loanObj.amount) || 0;
     const baseInterest = amountOriginal * (interestRate / 100);
 
     let overdueInterest = 0;
-    const currentDate = new Date(endDate);
-    currentDate.setMonth(currentDate.getMonth() + 1);
+    if (loanObj.end_date) {
+        const [year, month, day] = String(loanObj.end_date).split('T')[0].split('-');
+        const endDate = new Date(Number(year), Number(month) - 1, Number(day), 23, 59, 59, 999);
 
-    while (currentDate <= now) {
-        const paymentsUntilCutoff = paymentsList.filter(p =>
-            p.payment_type === 'principal' && new Date(p.date) <= currentDate
-        );
-        const principalPaidAtCutoff = paymentsUntilCutoff.reduce((acc, p) => acc + parseFloat(p.amount), 0);
-        const remainingPrincipal = Math.max(0, amountOriginal - principalPaidAtCutoff);
+        if (!isNaN(endDate.getTime()) && now > endDate) {
+            const currentDate = new Date(endDate);
+            while (currentDate < now) {
+                const paymentsUntilCutoff = paymentsList.filter(p =>
+                    p.payment_type === 'principal' && new Date(p.date) <= currentDate
+                );
+                const principalPaidAtCutoff = paymentsUntilCutoff.reduce((acc, p) => acc + parseFloat(p.amount), 0);
+                const remainingPrincipal = Math.max(0, amountOriginal - principalPaidAtCutoff);
 
-        if (remainingPrincipal <= 0.01) break;
+                if (remainingPrincipal <= 0.01) break;
 
-        overdueInterest += remainingPrincipal * (interestRate / 100);
-        currentDate.setMonth(currentDate.getMonth() + 1);
+                overdueInterest += remainingPrincipal * (interestRate / 100);
+                currentDate.setMonth(currentDate.getMonth() + 1);
+            }
+        }
     }
 
-    return amountOriginal + baseInterest + overdueInterest;
+    const totalInterest = baseInterest + overdueInterest;
+    const totalDue = amountOriginal + totalInterest;
+    const principalPaid = paymentsList
+        .filter(p => p.payment_type === 'principal')
+        .reduce((acc, p) => acc + parseFloat(p.amount), 0);
+    const interestPaid = paymentsList
+        .filter(p => p.payment_type === 'interest')
+        .reduce((acc, p) => acc + parseFloat(p.amount), 0);
+    const totalPaid = principalPaid + interestPaid;
+    const remaining = Math.max(0, totalDue - totalPaid);
+
+    return {
+        status: remaining <= 0.01 ? 'paid' : 'active',
+        pendingPrincipal: Math.max(0, amountOriginal - principalPaid),
+        pendingInterest: Math.max(0, totalInterest - interestPaid)
+    };
 };
 
 const computeLoanStatusFromPayments = (loanObj, paymentsList) => {
-    const realTotalDue = calculateBackendTotalDue(loanObj, paymentsList);
-    const realTotalPaid = paymentsList.reduce((acc, p) => acc + parseFloat(p.amount), 0);
-    const realRemaining = Math.max(0, realTotalDue - realTotalPaid);
-    return realRemaining <= 0.01 ? 'paid' : 'active';
+    return computeLoanStateFromPayments(loanObj, paymentsList).status;
 };
 
 // Loan payments
@@ -1030,6 +1046,7 @@ app.post('/api/loans/:id/payments', async (req, res) => {
     const { id } = req.params;
     const { amount, paymentType, date } = req.body;
     const paymentId = uuidv4();
+    const paymentDate = date || new Date().toISOString();
 
     try {
         // 1. Get current loan state
@@ -1041,9 +1058,6 @@ app.post('/api/loans/:id/payments', async (req, res) => {
 
         if (fetchError || !loan) throw new Error('Loan not found');
 
-        let pending_principal = parseFloat(loan.pending_principal) || parseFloat(loan.amount);
-        let pending_interest = parseFloat(loan.pending_interest) || 0;
-
         // 2. Insert Payment
         const { error: insertError } = await supabase
             .from('loan_payments')
@@ -1052,21 +1066,12 @@ app.post('/api/loans/:id/payments', async (req, res) => {
                 loan_id: id,
                 amount,
                 payment_type: paymentType,
-                date: date || new Date().toISOString()
+                date: paymentDate
             });
 
         if (insertError) throw insertError;
 
-        // 3. Update Calculations
-        if (paymentType === 'principal') {
-            pending_principal -= amount;
-            if (pending_principal < 0) pending_principal = 0;
-        } else {
-            pending_interest -= amount;
-            if (pending_interest < 0) pending_interest = 0;
-        }
-
-        // Fetch all payments to recalculate status accurately using the simulation logic
+        // 3. Fetch all payments (which already includes the newly inserted payment) and recompute state
         const { data: allPayments, error: historyError } = await supabase
             .from('loan_payments')
             .select('*')
@@ -1074,31 +1079,26 @@ app.post('/api/loans/:id/payments', async (req, res) => {
 
         if (historyError) throw historyError;
 
-        // --- Recalculate Loan Status with Overdue Logic (Backend Port) ---
-        // Includes the current payment which was just inserted
-        const currentPayments = [...allPayments, { amount, payment_type: paymentType, date: date || new Date().toISOString() }];
-        const newStatus = computeLoanStatusFromPayments(loan, currentPayments);
-        // -----------------------------------------------------------------
+        const loanState = computeLoanStateFromPayments(loan, allPayments || []);
 
-        const paymentDateObj = new Date(date || new Date().toISOString());
+        const paymentDateObj = new Date(paymentDate);
         const nextDueDateObj = new Date(paymentDateObj);
         nextDueDateObj.setMonth(nextDueDateObj.getMonth() + 1);
-        const nextDueDate = nextDueDateObj.toISOString();
 
         const { error: updateError } = await supabase
             .from('loans')
             .update({
-                pending_principal,
-                pending_interest,
-                last_payment_date: date || new Date().toISOString(),
-                next_due_date: nextDueDate,
-                status: newStatus
+                pending_principal: loanState.pendingPrincipal,
+                pending_interest: loanState.pendingInterest,
+                last_payment_date: paymentDate,
+                next_due_date: nextDueDateObj.toISOString(),
+                status: loanState.status
             })
             .eq('id', id);
 
         if (updateError) throw updateError;
 
-        res.json({ id: paymentId, loanId: id, amount, paymentType, date: date || new Date().toISOString() });
+        res.json({ id: paymentId, loanId: id, amount, paymentType, date: paymentDate });
     } catch (err) {
         handleError(res, err);
     }
@@ -1116,20 +1116,20 @@ app.put('/api/loans/:loanId/payments/:paymentId', async (req, res) => {
 
         if (updatePaymentError) throw updatePaymentError;
 
-        // Recalculate Logic (Simplified: Check total vs dues)
-        // Ideally we should replay all payments, but that is complex.
-        // We will just do the status check based on total paid vs total due (initial)
-
         const { data: loan, error: loanError } = await supabase.from('loans').select('*').eq('id', loanId).single();
         if (loanError) throw loanError;
         const { data: payments, error: paymentsError } = await supabase.from('loan_payments').select('*').eq('loan_id', loanId);
         if (paymentsError) throw paymentsError;
 
-        const newStatus = computeLoanStatusFromPayments(loan, payments);
+        const loanState = computeLoanStateFromPayments(loan, payments || []);
 
         const { error: updateLoanError } = await supabase
             .from('loans')
-            .update({ status: newStatus })
+            .update({
+                status: loanState.status,
+                pending_principal: loanState.pendingPrincipal,
+                pending_interest: loanState.pendingInterest
+            })
             .eq('id', loanId);
 
         if (updateLoanError) throw updateLoanError;
@@ -1147,17 +1147,20 @@ app.delete('/api/loans/:loanId/payments/:paymentId', async (req, res) => {
         const { error: deleteError } = await supabase.from('loan_payments').delete().eq('id', paymentId);
         if (deleteError) throw deleteError;
 
-        // Recalculate status similar to put
         const { data: loan, error: loanError } = await supabase.from('loans').select('*').eq('id', loanId).single();
         if (loanError) throw loanError;
         const { data: payments, error: paymentsError } = await supabase.from('loan_payments').select('*').eq('loan_id', loanId);
         if (paymentsError) throw paymentsError;
 
-        const newStatus = computeLoanStatusFromPayments(loan, payments);
+        const loanState = computeLoanStateFromPayments(loan, payments || []);
 
         const { error: updateLoanError } = await supabase
             .from('loans')
-            .update({ status: newStatus })
+            .update({
+                status: loanState.status,
+                pending_principal: loanState.pendingPrincipal,
+                pending_interest: loanState.pendingInterest
+            })
             .eq('id', loanId);
 
         if (updateLoanError) throw updateLoanError;
