@@ -118,7 +118,7 @@ export const MemberPaymentHistory: React.FC<MemberPaymentHistoryProps> = ({
                     },
                     {
                         label: 'Ganancia Préstamos',
-                        value: `+$${loanShare.toFixed(2)}`,
+                        value: `${loanShare >= 0 ? '+' : '-'}$${Math.abs(loanShare).toFixed(2)}`,
                         cardClass: 'from-emerald-500 to-emerald-600 shadow-emerald-500/20',
                         labelClass: 'text-emerald-100',
                     },

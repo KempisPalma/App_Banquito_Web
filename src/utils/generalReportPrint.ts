@@ -193,7 +193,8 @@ export const buildGeneralReportHtml = ({
         .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
     const totalExpenses = yearExpenses.reduce((acc, e) => acc + e.amount, 0);
 
-    const loanSharePerAction = totalActions > 0 ? totalInterestCollected / totalActions : 0;
+    const loanNetCash = totalInterestCollected - principalOutstanding;
+    const loanSharePerAction = totalActions > 0 ? loanNetCash / totalActions : 0;
     const activitySharePerAction = totalActions > 0 ? totalActivityNetProfit / totalActions : 0;
     const expenseSharePerAction = totalActions > 0 ? totalExpenses / totalActions : 0;
 
@@ -345,7 +346,7 @@ export const buildGeneralReportHtml = ({
     }
 
     const totalSumReceive = distributionRows.reduce((acc, r) => acc + r.totalReceive, 0);
-    const roundingDiff = Math.abs(totalAssets - totalSumReceive);
+    const roundingDiff = Math.abs(cashOnHand - totalSumReceive);
     if (roundingDiff >= 0.005) {
         observations.push(`<strong>Redondeo:</strong> puede existir una diferencia mínima de centavos (${formatMoney(roundingDiff)}) al dividir ganancias entre ${totalActions} acciones.`);
     }
@@ -1082,15 +1083,15 @@ export const buildGeneralReportHtml = ({
                 <td class="num">${formatMoney(totalWeekly)}</td>
                 <td class="num">${formatMoney(totalMonthly)}</td>
                 <td class="num">${formatMoney(grandTotalSavings)}</td>
-                <td class="num">${formatMoney(totalInterestCollected)}</td>
+                <td class="num">${formatMoney(loanNetCash)}</td>
                 <td class="num">${formatMoney(totalActivityNetProfit)}</td>
                 <td class="num text-rose">-${formatMoney(totalExpenses)}</td>
-                <td class="num">${formatMoney(totalAssets)}</td>
+                <td class="num">${formatMoney(cashOnHand)}</td>
             </tr>
         </tfoot>
     </table>
     <div class="note-box">
-        Criterio: Cada acción recibe su ahorro acumulado (aportes semanales + cuotas mensuales de ${year}) más su parte proporcional de intereses de préstamos (${formatMoney(loanSharePerAction)}) y ganancia neta de actividades (${formatMoney(activitySharePerAction)}), menos su parte proporcional de gastos operativos (${formatMoney(expenseSharePerAction)}).
+        Criterio: Cada acción recibe su ahorro acumulado (aportes semanales + cuotas mensuales de ${year}) más su parte proporcional del flujo neto de préstamos (${formatMoney(loanSharePerAction)}) y ganancia neta de actividades (${formatMoney(activitySharePerAction)}), menos su parte proporcional de gastos operativos (${formatMoney(expenseSharePerAction)}).
     </div>
 
     <h2 class="section-title">3. Directorio de Socios</h2>
@@ -1397,6 +1398,7 @@ export const buildMemberReportHtml = ({
         `;
     }).join('');
 
+    const signedLoanText = `${loanShare >= 0 ? '+' : '-'}${formatMoney(Math.abs(loanShare))}`;
     const signedActivityText = `${activityShare >= 0 ? '+' : '-'}${formatMoney(Math.abs(activityShare))}`;
 
     return `<!DOCTYPE html>
@@ -1727,7 +1729,7 @@ export const buildMemberReportHtml = ({
             </div>
             <div class="kpi-card kpi-green">
                 <div class="kpi-label">Ganancia Préstamos</div>
-                <div class="kpi-value">+${formatMoney(loanShare)}</div>
+                <div class="kpi-value">${signedLoanText}</div>
             </div>
             <div class="kpi-card kpi-amber">
                 <div class="kpi-label">Ganancia Actividades</div>

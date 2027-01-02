@@ -187,8 +187,10 @@ const GeneralReport: React.FC = () => {
 
 
     // Calculate Shares
-    // Distribute loan interest, activity net profit, and operating expenses among all actions (identities)
-    const loanSharePerIdentity = allIdentities.length > 0 ? loanStats.interestCollected / allIdentities.length : 0;
+    // Distribute loan net cash (interest collected minus unreturned principal), activity net profit, and operating expenses among all actions (identities)
+    const loanNetCash = loanStats.interestCollected - loanStats.principalOutstanding;
+    const earnedLoanSharePerIdentity = allIdentities.length > 0 ? loanStats.interestCollected / allIdentities.length : 0;
+    const loanSharePerIdentity = allIdentities.length > 0 ? loanNetCash / allIdentities.length : 0;
 
     const activitySharePerIdentity = allIdentities.length > 0 ? activityStats.netProfit / allIdentities.length : 0;
     const earnedActivitySharePerIdentity = allIdentities.length > 0 ? activityStats.netNewInflow / allIdentities.length : 0;
@@ -373,7 +375,7 @@ const GeneralReport: React.FC = () => {
                             {loanStats.count} {loanStats.count === 1 ? 'préstamo realizado' : 'préstamos realizados'}
                         </>
                     }
-                    subtitle={`Ya cobrado · ${formatSignedMoney(loanSharePerIdentity)} por acción (${allIdentities.length} acciones)`}
+                    subtitle={`Ya cobrado · ${formatSignedMoney(earnedLoanSharePerIdentity)} por acción (${allIdentities.length} acciones)`}
                 >
                     <div className="space-y-1.5 text-xs">
                         <div className="flex justify-between items-center gap-2">
@@ -453,62 +455,55 @@ const GeneralReport: React.FC = () => {
 
             {/* Step-by-Step Financial Summary */}
             <Card className="border border-slate-200/70 bg-white/80 backdrop-blur-sm">
-                {(() => {
-                    const loanNetCash = loanStats.interestCollected - loanStats.principalOutstanding;
-                    return (
-                        <>
-                            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 mb-4">
-                                <div>
-                                    <h2 className="text-lg font-bold text-slate-800">Resumen del Cálculo {selectedYear} (Paso a Paso)</h2>
-                                    <p className="text-xs text-slate-500">
-                                        Movimientos reales en caja hoy ({allIdentities.length} {allIdentities.length === 1 ? 'acción registrada' : 'acciones registradas'}):
-                                    </p>
-                                </div>
-                                <div className="flex flex-wrap items-center gap-2 self-start">
-                                    <span className="text-xs font-semibold px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
-                                        Total a Repartir (tabla): ${totalAssets.toFixed(2)}
-                                    </span>
-                                </div>
-                            </div>
-                            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-center">
-                                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70">
-                                    <p className="text-[11px] font-semibold text-slate-500 uppercase">+ Aportes Socios</p>
-                                    <p className="text-lg font-black text-slate-800 mt-0.5">${grandTotalSavings.toFixed(2)}</p>
-                                </div>
-                                <div className={`p-3 rounded-xl border ${loanNetCash < 0 ? 'bg-amber-50/70 border-amber-200/60' : 'bg-emerald-50/70 border-emerald-200/60'}`}>
-                                    <p className={`text-[11px] font-semibold uppercase ${loanNetCash < 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
-                                        +/− Préstamos
-                                    </p>
-                                    <p className={`text-lg font-black mt-0.5 ${loanNetCash < 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
-                                        {formatSignedMoney(loanNetCash)}
-                                    </p>
-                                    {loanStats.principalOutstanding > 0 && (
-                                        <p className={`text-[10px] mt-0.5 ${loanNetCash < 0 ? 'text-amber-600/90' : 'text-emerald-600/80'}`}>
-                                            {loanStats.interestCollected > 0
-                                                ? `+$${loanStats.interestCollected.toFixed(2)} int. · -$${loanStats.principalOutstanding.toFixed(2)} prestado`
-                                                : 'Capital en calle'}
-                                        </p>
-                                    )}
-                                </div>
-                                <div className="p-3 rounded-xl bg-purple-50/70 border border-purple-200/60">
-                                    <p className="text-[11px] font-semibold text-purple-700 uppercase">+/− Actividades</p>
-                                    <p className="text-lg font-black text-purple-700 mt-0.5">{formatSignedMoney(activityStats.netProfit)}</p>
-                                    {activityStats.netProfit < 0 && (
-                                        <p className="text-[10px] text-purple-600/80 mt-0.5">Inv. por recuperar</p>
-                                    )}
-                                </div>
-                                <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200/60">
-                                    <p className="text-[11px] font-semibold text-rose-700 uppercase">− Gastos Banquito</p>
-                                    <p className="text-lg font-black text-rose-700 mt-0.5">-${expenseStats.totalExpenses.toFixed(2)}</p>
-                                </div>
-                                <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 col-span-2 sm:col-span-1">
-                                    <p className="text-[11px] font-semibold text-blue-800 uppercase">= En Caja (Hoy)</p>
-                                    <p className="text-lg font-black text-blue-700 mt-0.5">${cashOnHand.toFixed(2)}</p>
-                                </div>
-                            </div>
-                        </>
-                    );
-                })()}
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 mb-4">
+                    <div>
+                        <h2 className="text-lg font-bold text-slate-800">Resumen del Cálculo {selectedYear} (Paso a Paso)</h2>
+                        <p className="text-xs text-slate-500">
+                            Movimientos reales en caja hoy ({allIdentities.length} {allIdentities.length === 1 ? 'acción registrada' : 'acciones registradas'}):
+                        </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 self-start">
+                        <span className="text-xs font-semibold px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
+                            Total a Repartir (tabla): ${cashOnHand.toFixed(2)}
+                        </span>
+                    </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-center">
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70">
+                        <p className="text-[11px] font-semibold text-slate-500 uppercase">+ Aportes Socios</p>
+                        <p className="text-lg font-black text-slate-800 mt-0.5">${grandTotalSavings.toFixed(2)}</p>
+                    </div>
+                    <div className={`p-3 rounded-xl border ${loanNetCash < 0 ? 'bg-amber-50/70 border-amber-200/60' : 'bg-emerald-50/70 border-emerald-200/60'}`}>
+                        <p className={`text-[11px] font-semibold uppercase ${loanNetCash < 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
+                            +/− Préstamos
+                        </p>
+                        <p className={`text-lg font-black mt-0.5 ${loanNetCash < 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
+                            {formatSignedMoney(loanNetCash)}
+                        </p>
+                        {loanStats.principalOutstanding > 0 && (
+                            <p className={`text-[10px] mt-0.5 ${loanNetCash < 0 ? 'text-amber-600/90' : 'text-emerald-600/80'}`}>
+                                {loanStats.interestCollected > 0
+                                    ? `+$${loanStats.interestCollected.toFixed(2)} int. · -$${loanStats.principalOutstanding.toFixed(2)} prestado`
+                                    : 'Capital en calle'}
+                            </p>
+                        )}
+                    </div>
+                    <div className="p-3 rounded-xl bg-purple-50/70 border border-purple-200/60">
+                        <p className="text-[11px] font-semibold text-purple-700 uppercase">+/− Actividades</p>
+                        <p className="text-lg font-black text-purple-700 mt-0.5">{formatSignedMoney(activityStats.netProfit)}</p>
+                        {activityStats.netProfit < 0 && (
+                            <p className="text-[10px] text-purple-600/80 mt-0.5">Inv. por recuperar</p>
+                        )}
+                    </div>
+                    <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200/60">
+                        <p className="text-[11px] font-semibold text-rose-700 uppercase">− Gastos Banquito</p>
+                        <p className="text-lg font-black text-rose-700 mt-0.5">-${expenseStats.totalExpenses.toFixed(2)}</p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 col-span-2 sm:col-span-1">
+                        <p className="text-[11px] font-semibold text-blue-800 uppercase">= En Caja (Hoy)</p>
+                        <p className="text-lg font-black text-blue-700 mt-0.5">${cashOnHand.toFixed(2)}</p>
+                    </div>
+                </div>
             </Card>
 
             {/* Main Table */}
@@ -564,10 +559,10 @@ const GeneralReport: React.FC = () => {
                                         </div>
                                     </td>
                                     <td className="px-6 py-4 text-right font-medium text-emerald-600 bg-emerald-50/10 group-hover:bg-emerald-50/30 transition-colors">
-                                        ${data.loanShare.toFixed(2)}
+                                        {formatSignedMoney(data.loanShare)}
                                     </td>
                                     <td className="px-6 py-4 text-right font-medium text-purple-600 bg-purple-50/10 group-hover:bg-purple-50/30 transition-colors">
-                                        ${data.activityShare.toFixed(2)}
+                                        {formatSignedMoney(data.activityShare)}
                                     </td>
                                     <td className="px-6 py-4 text-right font-medium text-rose-600 bg-rose-50/10 group-hover:bg-rose-50/30 transition-colors">
                                         -${data.expenseShare.toFixed(2)}
@@ -592,16 +587,16 @@ const GeneralReport: React.FC = () => {
                                     ${grandTotalSavings.toFixed(2)}
                                 </td>
                                 <td className="px-6 py-4 text-right text-emerald-700 bg-emerald-50/40">
-                                    +${loanStats.interestCollected.toFixed(2)}
+                                    {formatSignedMoney(loanNetCash)}
                                 </td>
                                 <td className="px-6 py-4 text-right text-purple-700 bg-purple-50/40">
-                                    +${activityStats.netProfit.toFixed(2)}
+                                    {formatSignedMoney(activityStats.netProfit)}
                                 </td>
                                 <td className="px-6 py-4 text-right text-rose-700 bg-rose-50/40">
                                     -${expenseStats.totalExpenses.toFixed(2)}
                                 </td>
                                 <td className="px-6 py-4 text-right text-lg text-slate-900 bg-slate-200/50">
-                                    ${totalAssets.toFixed(2)}
+                                    ${cashOnHand.toFixed(2)}
                                 </td>
                                 <td className="px-6 py-4" />
                             </tr>
